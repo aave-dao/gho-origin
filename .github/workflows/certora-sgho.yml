@@ -1,0 +1,49 @@
+name: certora-sgho
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+on:
+  pull_request:
+    branches:
+      - "*"
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: Certora/certora-run-action@b37dc99cef13413f8996b2a137b95e8a25749285 # v2.10.0
+        with:
+          cli-release: stable
+          cli-version: "8.20.3"
+          auto-rerun-timeouts: "true"
+          configurations: |-
+            certora/sGho/conf/exitLimits.conf
+            certora/sGho/conf/frontRunning.conf
+            certora/sGho/conf/invariant.conf
+            certora/sGho/conf/payout.conf
+            certora/sGho/conf/rounding.conf
+            certora/sGho/conf/sGhoYieldIndex.conf
+          solc-versions: 0.8.27
+          solc-remove-version-prefix: "0."
+          install-java: true
+          comment-fail-only: false
+          job-name: "Certora sGho Properties"
+          certora-key: ${{ secrets.CERTORAKEY }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CERTORAKEY: ${{ secrets.CERTORAKEY }}

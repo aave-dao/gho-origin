@@ -134,7 +134,8 @@ contract TestSGhoStewardFunding is Test {
       owner: governance,
       riskCouncil: riskCouncil,
       sGho: address(SGHO),
-      collector: COLLECTOR
+      collector: COLLECTOR,
+      maxFundingAmount: MAX_FUNDING_AMOUNT
     });
     AAVE.grantFundsAdmin(address(STEWARD));
 
@@ -177,6 +178,10 @@ contract TestSGhoStewardFunding is Test {
     uint256 scaledBurned = Math.mulDiv(amount, WadRayMath.RAY, index, Math.Rounding.Ceil);
     uint256 collectorGhoBefore = GHO.balanceOf(COLLECTOR);
 
+    vm.expectCall(
+      COLLECTOR,
+      abi.encodeCall(ICollector.transfer, (IERC20(A_GHO), address(STEWARD), amount))
+    );
     _assertFunds(A_GHO, amount);
 
     assertEq(
@@ -198,6 +203,13 @@ contract TestSGhoStewardFunding is Test {
     uint256 sharesBefore = STATA_GHO.balanceOf(COLLECTOR);
     uint256 expectedShares = STATA_GHO.previewWithdraw(amount);
 
+    vm.expectCall(
+      COLLECTOR,
+      abi.encodeCall(
+        ICollector.transfer,
+        (IERC20(address(STATA_GHO)), address(STEWARD), expectedShares)
+      )
+    );
     _assertFunds(address(STATA_GHO), amount);
 
     assertEq(sharesBefore - STATA_GHO.balanceOf(COLLECTOR), expectedShares, 'collector shares');
@@ -208,6 +220,13 @@ contract TestSGhoStewardFunding is Test {
     uint256 sharesBefore = VAULT_GHO.balanceOf(COLLECTOR);
     uint256 expectedShares = VAULT_GHO.previewWithdraw(amount);
 
+    vm.expectCall(
+      COLLECTOR,
+      abi.encodeCall(
+        ICollector.transfer,
+        (IERC20(address(VAULT_GHO)), address(STEWARD), expectedShares)
+      )
+    );
     _assertFunds(address(VAULT_GHO), amount);
 
     assertEq(sharesBefore - VAULT_GHO.balanceOf(COLLECTOR), expectedShares, 'collector shares');
@@ -371,7 +390,8 @@ contract TestSGhoStewardFunding is Test {
       owner: governance,
       riskCouncil: riskCouncil,
       sGho: address(SGHO),
-      collector: COLLECTOR
+      collector: COLLECTOR,
+      maxFundingAmount: MAX_FUNDING_AMOUNT
     });
 
     vm.expectRevert(ICollector.OnlyFundsAdmin.selector);

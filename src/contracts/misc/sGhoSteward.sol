@@ -39,9 +39,6 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
   uint256 public constant FUNDING_BUFFER_DURATION = 90 days;
 
   /// @inheritdoc IsGhoSteward
-  uint256 public constant INITIAL_MAX_FUNDING_AMOUNT = 100_000e18;
-
-  /// @inheritdoc IsGhoSteward
   IsGho public immutable SGHO;
 
   /// @inheritdoc IsGhoSteward
@@ -61,8 +58,15 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
    * @param riskCouncil Address granted every other role
    * @param sGho Address of the sGho contract
    * @param collector Address of the collector funding sGho
+   * @param maxFundingAmount Maximum amount of GHO a single funding can send
    */
-  constructor(address owner, address riskCouncil, address sGho, address collector) {
+  constructor(
+    address owner,
+    address riskCouncil,
+    address sGho,
+    address collector,
+    uint256 maxFundingAmount
+  ) {
     if (
       owner == address(0) ||
       riskCouncil == address(0) ||
@@ -75,7 +79,7 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
     SGHO = IsGho(sGho);
     GHO = IERC20(IsGho(sGho).GHO());
     COLLECTOR = ICollector(collector);
-    _maxFundingAmount = INITIAL_MAX_FUNDING_AMOUNT;
+    _maxFundingAmount = maxFundingAmount;
 
     _grantRole(DEFAULT_ADMIN_ROLE, owner);
 

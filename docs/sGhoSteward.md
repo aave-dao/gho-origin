@@ -36,7 +36,7 @@ Governance holds `DEFAULT_ADMIN_ROLE`. Every other role starts with the risk cou
 Every funding is limited in three ways:
 
 - At most one funding per `MINIMUM_DELAY` (one day), from any source.
-- At most `getMaxFundingAmount()` per funding. Only `DEFAULT_ADMIN_ROLE` can change it.
+- At most `getMaxFundingAmount()` per funding. It is set at deployment, and only `DEFAULT_ADMIN_ROLE` can change it.
 - After the funding, `sGHO` holds at most its liabilities (`totalAssets`) plus `FUNDING_BUFFER_DURATION` of yield at the current `targetRate`. `getFundingHeadroom()` returns how much can be funded now.
 
 A funding reverts if `sGHO` receives less GHO than `amount`.

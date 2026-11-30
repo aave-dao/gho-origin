@@ -163,12 +163,6 @@ interface IsGhoSteward {
   function setMaxFundingAmount(uint256 maxFundingAmount) external;
 
   /**
-   * @notice Returns the maximum amount of GHO that can be funded now: `sGHO` liabilities plus
-   * `FUNDING_BUFFER_DURATION` of yield at the current `targetRate`, minus the GHO `sGHO` holds.
-   */
-  function getFundingHeadroom() external view returns (uint256);
-
-  /**
    * @notice Returns the maximum amount of GHO per funding.
    */
   function getMaxFundingAmount() external view returns (uint256);
@@ -177,6 +171,13 @@ interface IsGhoSteward {
    * @notice Returns the timestamp of the last funding.
    */
   function getLastFundingTimestamp() external view returns (uint256);
+
+  /**
+   * @notice Returns the maximum amount of GHO that can be funded now: `sGHO` liabilities plus
+   * `FUNDING_BUFFER_DURATION` of yield at the current `targetRate`, minus the GHO `sGHO` holds.
+   * @dev The buffer uses simple interest, so it is slightly below the compounded yield.
+   */
+  function getFundingHeadroom() external view returns (uint256);
 
   /**
    * @notice Returns the collector funding `sGHO`.
@@ -217,9 +218,4 @@ interface IsGhoSteward {
    * @notice Returns how many seconds of yield at the current `targetRate` funding may prepay.
    */
   function FUNDING_BUFFER_DURATION() external view returns (uint256);
-
-  /**
-   * @notice Returns the maximum amount of GHO per funding set at deployment.
-   */
-  function INITIAL_MAX_FUNDING_AMOUNT() external view returns (uint256);
 }

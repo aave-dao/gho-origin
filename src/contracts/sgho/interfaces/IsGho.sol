@@ -7,39 +7,16 @@ pragma solidity ^0.8.19;
  */
 interface IsGho {
   /**
-   * @notice Thrown if the target rate is set to a value greater than the max rate.
+   * @notice Struct for signature parameters.
+   * @param v The recovery ID of the signature.
+   * @param r The R component of the signature.
+   * @param s The S component of the signature.
    */
-  error MaxRateExceeded();
-
-  /**
-   * @notice Thrown when a zero address is provided for a critical parameter during initialization.
-   */
-  error ZeroAddressNotAllowed();
-
-  /**
-   * @notice Thrown if the yield accrued since the last checkpoint exceeds the supported range.
-   */
-  error YieldIndexOverflow();
-
-  /**
-   * @notice Thrown if a target rate update is scheduled with an effective timestamp in the past.
-   */
-  error EffectiveTimestampInPast();
-
-  /**
-   * @notice Thrown if the yield index checkpoint is set with a timestamp in the future.
-   */
-  error SyncTimestampInFuture();
-
-  /**
-   * @notice Thrown if the yield index checkpoint is set with a value below its RAY genesis value.
-   */
-  error YieldIndexTooLow();
-
-  /**
-   * @notice Thrown if there is no scheduled rate change to cancel, or it is already effective.
-   */
-  error NoPendingTargetRate();
+  struct SignatureParams {
+    uint8 v;
+    bytes32 r;
+    bytes32 s;
+  }
 
   /**
    * @dev Emitted when a target rate update is set or scheduled.
@@ -78,16 +55,39 @@ interface IsGho {
   event SupplyCapUpdated(uint256 newSupplyCap);
 
   /**
-   * @notice Struct for signature parameters.
-   * @param v The recovery ID of the signature.
-   * @param r The R component of the signature.
-   * @param s The S component of the signature.
+   * @notice Thrown if the target rate is set to a value greater than the max rate.
    */
-  struct SignatureParams {
-    uint8 v;
-    bytes32 r;
-    bytes32 s;
-  }
+  error MaxRateExceeded();
+
+  /**
+   * @notice Thrown when a zero address is provided for a critical parameter during initialization.
+   */
+  error ZeroAddressNotAllowed();
+
+  /**
+   * @notice Thrown if the yield accrued since the last checkpoint exceeds the supported range.
+   */
+  error YieldIndexOverflow();
+
+  /**
+   * @notice Thrown if a target rate update is scheduled with an effective timestamp in the past.
+   */
+  error EffectiveTimestampInPast();
+
+  /**
+   * @notice Thrown if the yield index checkpoint is set with a timestamp in the future.
+   */
+  error SyncTimestampInFuture();
+
+  /**
+   * @notice Thrown if the yield index checkpoint is set with a value below its RAY genesis value.
+   */
+  error YieldIndexTooLow();
+
+  /**
+   * @notice Thrown if there is no scheduled rate change to cancel, or it is already effective.
+   */
+  error NoPendingTargetRate();
 
   /**
    * @notice Deposits GHO into the vault using permit and mints sGHO shares to the receiver.
@@ -153,34 +153,6 @@ interface IsGho {
   function setSupplyCap(uint256 newSupplyCap) external;
 
   /**
-   * @notice Returns the maximum safe rate for the vault.
-   * @dev Maximum annual rate in basis points, compounded every second (50%)
-   * @return The maximum safe rate.
-   */
-  function MAX_SAFE_RATE() external view returns (uint16);
-
-  /**
-   * @notice Returns the role identifier for the Pause Guardian.
-   * @dev This role has permissions to pause/unpause sGho.
-   * @return The keccak256 hash of "PAUSE_GUARDIAN_ROLE".
-   */
-  function PAUSE_GUARDIAN_ROLE() external view returns (bytes32);
-
-  /**
-   * @notice Returns the role identifier for the Token Rescuer.
-   * @dev This role has permissions to rescue tokens held on the contract.
-   * @return The keccak256 hash of "TOKEN_RESCUER_ROLE".
-   */
-  function TOKEN_RESCUER_ROLE() external view returns (bytes32);
-
-  /**
-   * @notice Returns the role identifier for the Yield Manager.
-   * @dev This role has permissions to update the target rate.
-   * @return The keccak256 hash of "YIELD_MANAGER_ROLE".
-   */
-  function YIELD_MANAGER_ROLE() external view returns (bytes32);
-
-  /**
    * @notice Returns the address of the GHO token used as the underlying asset in the vault.
    * @return The address of the GHO token.
    */
@@ -224,4 +196,32 @@ interface IsGho {
    * @return effectiveAt The timestamp at which the scheduled rate takes effect.
    */
   function pendingTargetRate() external view returns (uint16 newRate, uint40 effectiveAt);
+
+  /**
+   * @notice Returns the maximum safe rate for the vault.
+   * @dev Maximum annual rate in basis points, compounded every second (50%)
+   * @return The maximum safe rate.
+   */
+  function MAX_SAFE_RATE() external view returns (uint16);
+
+  /**
+   * @notice Returns the role identifier for the Pause Guardian.
+   * @dev This role has permissions to pause/unpause sGho.
+   * @return The keccak256 hash of "PAUSE_GUARDIAN_ROLE".
+   */
+  function PAUSE_GUARDIAN_ROLE() external view returns (bytes32);
+
+  /**
+   * @notice Returns the role identifier for the Token Rescuer.
+   * @dev This role has permissions to rescue tokens held on the contract.
+   * @return The keccak256 hash of "TOKEN_RESCUER_ROLE".
+   */
+  function TOKEN_RESCUER_ROLE() external view returns (bytes32);
+
+  /**
+   * @notice Returns the role identifier for the Yield Manager.
+   * @dev This role has permissions to update the target rate.
+   * @return The keccak256 hash of "YIELD_MANAGER_ROLE".
+   */
+  function YIELD_MANAGER_ROLE() external view returns (bytes32);
 }

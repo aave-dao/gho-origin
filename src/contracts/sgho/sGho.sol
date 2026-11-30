@@ -333,6 +333,58 @@ abstract contract sGho is
   }
 
   /**
+   * @notice Persists a scheduled rate change once it is due, checkpointing the yield index at its
+   * effective timestamp.
+   */
+  function _applyPendingTargetRate() internal {
+    (uint120 index, uint40 timestamp, uint16 rate, bool pendingDue) = _getCheckpoint();
+    if (!pendingDue) return;
+
+    _setCheckpoint(index, timestamp, rate);
+    emit ExchangeRateUpdated(timestamp, index);
+  }
+
+  /**
+   * @notice Validates and overwrites the yield index checkpoint, discarding any scheduled rate change.
+   * @param newYieldIndex The new yield index (RAY scale, at least RAY).
+   * @param newLastUpdate The new checkpoint timestamp (must not be in the future).
+   * @param newTargetRate The new target rate in basis points.
+   */
+  function _syncYieldIndex(
+    uint120 newYieldIndex,
+    uint40 newLastUpdate,
+    uint16 newTargetRate
+  ) internal {
+    if (newTargetRate > MAX_SAFE_RATE) {
+      revert MaxRateExceeded();
+    }
+    if (newLastUpdate > block.timestamp) {
+      revert SyncTimestampInFuture();
+    }
+    if (newYieldIndex < WadRayMath.RAY) {
+      revert YieldIndexTooLow();
+    }
+
+    _setCheckpoint(newYieldIndex, newLastUpdate, newTargetRate);
+    emit YieldIndexSynced(newYieldIndex, newLastUpdate, newTargetRate);
+  }
+
+  /**
+   * @notice Persists the yield index checkpoint, discarding any scheduled rate change.
+   * @param index The yield index at the checkpoint.
+   * @param timestamp The checkpoint timestamp.
+   * @param rate The target rate in force from the checkpoint.
+   */
+  function _setCheckpoint(uint120 index, uint40 timestamp, uint16 rate) internal {
+    sGhoStorage storage $ = _getSGhoStorage();
+    $.yieldIndex = index;
+    $.lastUpdate = timestamp;
+    $.targetRate = rate;
+    $.pendingRateEffectiveAt = 0;
+    $.pendingTargetRate = 0;
+  }
+
+  /**
    * @dev Override to check the sender has `TOKEN_RESCUER_ROLE` role
    */
   function _checkRescueGuardian() internal view override {
@@ -470,57 +522,5 @@ abstract contract sGho is
         base = (base * base) / WadRayMath.RAY;
       }
     }
-  }
-
-  /**
-   * @notice Persists a scheduled rate change once it is due, checkpointing the yield index at its
-   * effective timestamp.
-   */
-  function _applyPendingTargetRate() internal {
-    (uint120 index, uint40 timestamp, uint16 rate, bool pendingDue) = _getCheckpoint();
-    if (!pendingDue) return;
-
-    _setCheckpoint(index, timestamp, rate);
-    emit ExchangeRateUpdated(timestamp, index);
-  }
-
-  /**
-   * @notice Validates and overwrites the yield index checkpoint, discarding any scheduled rate change.
-   * @param newYieldIndex The new yield index (RAY scale, at least RAY).
-   * @param newLastUpdate The new checkpoint timestamp (must not be in the future).
-   * @param newTargetRate The new target rate in basis points.
-   */
-  function _syncYieldIndex(
-    uint120 newYieldIndex,
-    uint40 newLastUpdate,
-    uint16 newTargetRate
-  ) internal {
-    if (newTargetRate > MAX_SAFE_RATE) {
-      revert MaxRateExceeded();
-    }
-    if (newLastUpdate > block.timestamp) {
-      revert SyncTimestampInFuture();
-    }
-    if (newYieldIndex < WadRayMath.RAY) {
-      revert YieldIndexTooLow();
-    }
-
-    _setCheckpoint(newYieldIndex, newLastUpdate, newTargetRate);
-    emit YieldIndexSynced(newYieldIndex, newLastUpdate, newTargetRate);
-  }
-
-  /**
-   * @notice Persists the yield index checkpoint, discarding any scheduled rate change.
-   * @param index The yield index at the checkpoint.
-   * @param timestamp The checkpoint timestamp.
-   * @param rate The target rate in force from the checkpoint.
-   */
-  function _setCheckpoint(uint120 index, uint40 timestamp, uint16 rate) internal {
-    sGhoStorage storage $ = _getSGhoStorage();
-    $.yieldIndex = index;
-    $.lastUpdate = timestamp;
-    $.targetRate = rate;
-    $.pendingRateEffectiveAt = 0;
-    $.pendingTargetRate = 0;
   }
 }

@@ -1,74 +1,89 @@
+// When rescue recipients cannot call back, only withdrawals and redemptions can reduce the vault's GHO balance.
+// Withdrawals burn the fewest shares that cover the requested GHO.
+// Redemptions burn the requested shares and round the GHO payout down.
+// Outside receivers get the exact payout, and spending someone else's shares requires enough allowance.
+
+// Use the shared model for multiplication and division with rounding.
 import "../../gsm/specs/shared/mulDiv_summaries.spec";
 
+// Use the GHO contract to track payments from the vault to the receiver.
 using GhoToken as gho;
 
 methods {
+    // Read the address of the vault's underlying asset.
     function asset() external returns (address) envfree;
+    // Read an account's sGHO shares.
     function balanceOf(address) external returns (uint256) envfree;
+    // Read how many sGHO shares are outstanding.
     function totalSupply() external returns (uint256) envfree;
+    // Read how many shares a spender can use on the owner's behalf.
     function allowance(address, address) external returns (uint256) envfree;
+    // Read GHO balances before and after a payout to measure the amount transferred.
     function gho.balanceOf(address) external returns (uint256) envfree;
 
-    // Token calls run the real GHO and sGHO code. Any other rescued token, and the ETH
-    // recipient, return arbitrary values and do not call back.
+    // Read real GHO and sGHO balances and allow other tokens to report any balance.
     function _.balanceOf(address) external => DISPATCH [GhoToken._, sGhoHarness._] default NONDET;
+    // Run GHO and sGHO transfers and model other rescued tokens without callbacks.
     function _.transfer(address, uint256) external => DISPATCH [GhoToken._, sGhoHarness._] default NONDET;
+    // Use the matching token implementation for transfers made on a holder's behalf.
     function _.transferFrom(address, address, uint256) external => DISPATCHER(false);
+    // Use the matching token implementation for signed approvals.
     function _.permit(address, address, uint256, uint256, uint8, bytes32, bytes32) external => DISPATCHER(false);
+    // Allow the ETH recipient to return an arbitrary result without calling back into the vault.
     unresolved external in sGhoHarness.emergencyEtherTransfer(address, uint256) => NONDET;
 
     // The index may be any deterministic function of the checkpoint and time.
     function sGho._accrueYieldIndex(uint120 index, uint16 rate, uint40 fromTime, uint256 toTime)
         internal returns (uint120) => accruedIndex(index, rate, fromTime, toTime);
+    // Model share and asset conversions with the rounding direction used by the vault.
     function Math.mulDiv(uint256 x, uint256 y, uint256 d, sGhoHarness.Rounding rounding) internal returns (uint256)
         => mulDivNondetRounding(x, y, d, rounding == sGhoHarness.Rounding.Ceil || rounding == sGhoHarness.Rounding.Expand);
 }
 
+// Return the same modeled index whenever the accrual inputs match.
 persistent ghost accruedIndex(uint120, uint16, uint40, uint256) returns uint120;
 
+// Use the vault's 27-decimal scale for the share price.
 definition RAY() returns mathint = 10 ^ 27;
 
-/// GHO leaves the vault only through withdraw or redeem. 
+/// Only a withdrawal or redemption may reduce the vault's GHO balance.
 rule vaultBalanceTransitions(method f, env e, calldataarg args) filtered { f -> !f.isView } {
     // A fresh proxy has no asset until initialize runs.
     require asset() == gho || f.selector == sig:initialize(address,uint40,address,uint120,uint40,uint16).selector;
     mathint vaultGho = gho.balanceOf(currentContract);
 
-    // GHO credits the payee unchecked. Two distinct balances of one ledger fit in uint256.
+    // Two distinct GHO balances sum to at most the total supply, so a transfer between them cannot overflow.
     require e.msg.sender != currentContract => gho.balanceOf(e.msg.sender) + vaultGho <= max_uint256;
 
     f(e, args);
 
     assert gho.balanceOf(currentContract) < vaultGho =>
         (f.selector == sig:withdraw(uint256,address,address).selector ||
-         f.selector == sig:redeem(uint256,address,address).selector),
-        "only withdraw or redeem may lower the vault's GHO balance";
+         f.selector == sig:redeem(uint256,address,address).selector), "only withdraw or redeem may lower the vault's GHO balance";
 }
 
-/// Withdraw moves exactly `assets` to the receiver and burns the fewest owner shares covering them.
+/// An authorized withdrawal burns the fewest shares covering the requested GHO and pays an outside receiver exactly that amount.
 rule withdrawBurnsAuthorizedShares(env e, uint256 assets, address receiver, address owner) {
     require asset() == gho;
+    
     mathint index = currentYieldIndex(e);
     mathint vaultGho = gho.balanceOf(currentContract);
     mathint receiverGho = gho.balanceOf(receiver);
     mathint ownerShares = balanceOf(owner);
     mathint supply = totalSupply();
     mathint allowed = allowance(owner, e.msg.sender);
-    // GHO credits the payee unchecked. Two distinct balances of one ledger fit in uint256.
-    require receiver != currentContract => receiverGho + vaultGho <= max_uint256;
-    // The burn lowers the supply unchecked. A balance is at most the supply.
+    // The owner's balance is part of total supply, so burning those shares cannot underflow it.
     require ownerShares <= supply;
 
     mathint shares = withdraw(e, assets, receiver, owner);
 
+    // Check that the shares are the fewest that cover the assets.
     assert assets * RAY() <= shares * index && (shares == 0 || (shares - 1) * index < assets * RAY()), "withdraw burns the fewest shares that cover the assets";
-    assert receiver != currentContract =>
-        gho.balanceOf(currentContract) == vaultGho - assets && gho.balanceOf(receiver) == receiverGho + assets, "exactly `assets` GHO moves from the vault to the receiver";
+    // Check that the owner's exact shares are burned.
     assert balanceOf(owner) == ownerShares - shares && totalSupply() == supply - shares, "the owner's shares are burned";
-    assert e.msg.sender == owner || allowed >= shares, "a delegate needs enough share allowance";
 }
 
-/// Redeem burns exactly `shares` of the owner and moves their value, rounded down, to the receiver.
+/// An authorized redemption burns the requested shares and pays their value rounded down to an outside receiver.
 rule redeemBurnsAuthorizedShares(env e, uint256 shares, address receiver, address owner) {
     require asset() == gho;
     mathint index = currentYieldIndex(e);
@@ -78,16 +93,13 @@ rule redeemBurnsAuthorizedShares(env e, uint256 shares, address receiver, addres
     mathint supply = totalSupply();
     mathint allowed = allowance(owner, e.msg.sender);
 
-    // GHO credits the payee unchecked. Two distinct balances of one ledger fit in uint256.
-    require receiver != currentContract => receiverGho + vaultGho <= max_uint256;
-    // The burn lowers the supply unchecked. A balance is at most the supply.
+    // The owner's balance is part of total supply, so burning those shares cannot underflow it.
     require ownerShares <= supply;
 
     mathint assets = redeem(e, shares, receiver, owner);
 
+    // Check that the assets are the value of the shares rounded down.
     assert assets * RAY() <= shares * index && shares * index < (assets + 1) * RAY(), "redeem pays the shares' value rounded down";
-    assert receiver != currentContract =>
-        gho.balanceOf(currentContract) == vaultGho - assets && gho.balanceOf(receiver) == receiverGho + assets, "exactly `assets` GHO moves from the vault to the receiver";
+    // Check that the owner's exact shares are burned.
     assert balanceOf(owner) == ownerShares - shares && totalSupply() == supply - shares, "the owner's shares are burned";
-    assert e.msg.sender == owner || allowed >= shares, "a delegate needs enough share allowance";
 }

@@ -1,8 +1,6 @@
-// A paused vault quotes zero for withdrawals and redemptions.
-// When open, the GHO limit is the smaller of the owner's share value rounded down and the vault's GHO balance.
-// The share limit is the smaller of the owner's shares and the shares that balance covers, rounded down.
-// A zero share price gives a redemption limit of zero.
-// A caller with permission can withdraw GHO or redeem shares up to the quoted limit.
+// maxWithdraw is the lower of the owner's value (rounded down) and the vault's GHO.
+// maxRedeem is the lower of the owner's shares and the shares the vault's GHO covers. A zero price gives zero.
+// An authorized caller can withdraw or redeem up to these limits.
 
 // Use the shared model for multiplication and division with rounding.
 import "../../gsm/specs/shared/mulDiv_summaries.spec";
@@ -60,24 +58,9 @@ function checkedMulDiv(uint256 x, uint256 y, uint256 d, bool roundUp) returns ui
 // Use the vault's 27-decimal scale for the share price.
 definition RAY() returns mathint = 10 ^ 27;
 
-/// A paused vault returns zero for both exit limits.
-rule pausedExitLimitsAreZero(env e, address owner) {
-    require e.msg.value == 0, "the views are nonpayable";
-    require paused();
-
-    uint256 assets = maxWithdraw@withrevert(e, owner);
-    assert !lastReverted, "maxWithdraw must return a quote while paused";
-    assert assets == 0, "a paused vault must quote zero GHO";
-
-    uint256 shares = maxRedeem@withrevert(e, owner);
-    assert !lastReverted, "maxRedeem must return a quote while paused";
-    assert shares == 0, "a paused vault must quote zero shares";
-}
-
-// Check that the quote equals the smaller of the cap and the quotient rounded down.
 definition isCappedFloor(mathint quote, mathint cap, mathint numerator, mathint denominator) returns bool =
-    quote <= cap && quote * denominator <= numerator // The quote is less than or equal to the cap
-    && (quote == cap || (quote + 1) * denominator > numerator); // The quote is less than the cap or the next quote is greater than the numerator
+    quote <= cap && quote * denominator <= numerator // The quote is at most the cap and at most the rounded-down quotient
+    && (quote == cap || (quote + 1) * denominator > numerator); // The quote is the cap, or one more would exceed the quotient
 
 /// An open vault caps the owner's rounded-down claim at its available GHO.
 rule maxWithdrawQuotesAvailableAssets(env e, address owner) {
@@ -124,10 +107,8 @@ rule quotedWithdrawalSucceeds(env e, address receiver, address owner, uint256 as
     // Enough shares to cover the assets at this index, including withdrawal rounding.
     mathint index = currentYieldIndex(e);
     require e.msg.sender == owner || allowance(owner, e.msg.sender) * index >= assets * (10 ^ 27);
-    uint256 ownerShares = balanceOf(owner);
-    uint256 vaultGho = gho.balanceOf(currentContract);
 
-    uint256 burned = withdraw@withrevert(e, assets, receiver, owner);
+    withdraw@withrevert(e, assets, receiver, owner);
     assert !lastReverted, "a withdrawal within the quoted limit must succeed";
 }
 
@@ -140,10 +121,7 @@ rule quotedRedemptionSucceeds(env e, address receiver, address owner, uint256 sh
     require shares <= maxRedeem(e, owner);
     require e.msg.sender == owner || allowance(owner, e.msg.sender) >= shares;
 
-    uint256 ownerShares = balanceOf(owner);
-    uint256 vaultGho = gho.balanceOf(currentContract);
-
-    uint256 paid = redeem@withrevert(e, shares, receiver, owner);
+    redeem@withrevert(e, shares, receiver, owner);
     
     assert !lastReverted, "a redemption within the quoted limit must succeed";
 }

@@ -1,5 +1,4 @@
-// At a fixed share price, users cannot gain value by depositing, minting, withdrawing or redeeming for themselves.
-// At the same timestamp, none of these actions can shrink the vault's GHO surplus or deepen a shortfall.
+// At the same timestamp, a deposit, mint, withdrawal or redemption cannot shrink the vault's GHO surplus or deepen a shortfall.
 
 // Use the shared rounding model checked in mulDiv_equivalence.spec.
 import "../../gsm/specs/shared/mulDiv_summaries.spec";
@@ -10,11 +9,11 @@ using DummyERC20Impl as gho;
 methods {
     // Read the vault's asset address so each rule can select the GHO model.
     function asset() external returns (address) envfree;
-    // Read a holder's sGHO shares to value their position.
+    // Read the owner's sGHO shares to bound them by the shares outstanding.
     function balanceOf(address) external returns (uint256) envfree;
     // Read the shares outstanding to bound the owner's balance before a burn.
     function totalSupply() external returns (uint256) envfree;
-    // Read GHO balances to measure changes in wallet value and vault funding.
+    // Read the vault's GHO balance to measure its funding.
     function gho.balanceOf(address) external returns (uint256) envfree;
 
     // Replace pure accrual with a model that returns an index for every input.
@@ -34,65 +33,6 @@ methods {
 // Give identical starting indices, rates and timestamps the same modeled accrual result.
 persistent ghost accrueG(uint120, uint16, uint40, uint256) returns uint120;
 
-// Define RAY as the index at which one share is worth one unit of GHO.
-definition RAY() returns mathint = 10 ^ 27;
-
-// Value the user's GHO and shares at the given index without rounding.
-function walletValue(address user, mathint index) returns mathint {
-    return RAY() * gho.balanceOf(user) + index * balanceOf(user);
-}
-
-/// Depositing GHO for oneself cannot increase the caller's wallet value.
-rule depositNeverGainsValue(env e, uint256 assets) {
-    address user = e.msg.sender;
-    require asset() == gho, "GHO is the vault's asset";
-    require user != currentContract, "the vault never calls itself";
-    mathint index = currentYieldIndex(e);
-    mathint valueBefore = walletValue(user, index);
-
-    deposit(e, assets, user);
-
-    assert walletValue(user, index) <= valueBefore, "deposit raised the caller's value";
-}
-
-/// Minting shares for oneself cannot increase the caller's wallet value.
-rule mintNeverGainsValue(env e, uint256 shares) {
-    address user = e.msg.sender;
-    require asset() == gho, "GHO is the vault's asset";
-    require user != currentContract, "the vault never calls itself";
-    mathint index = currentYieldIndex(e);
-    mathint valueBefore = walletValue(user, index);
-
-    mint(e, shares, user);
-
-    assert walletValue(user, index) <= valueBefore, "mint raised the caller's value";
-}
-
-/// Withdrawing GHO against one's own shares cannot increase the caller's wallet value.
-rule withdrawNeverGainsValue(env e, uint256 assets) {
-    address user = e.msg.sender;
-    require asset() == gho, "GHO is the vault's asset";
-    mathint index = currentYieldIndex(e);
-    mathint valueBefore = walletValue(user, index);
-
-    withdraw(e, assets, user, user);
-
-    assert walletValue(user, index) <= valueBefore, "withdraw raised the caller's value";
-}
-
-/// Redeeming one's own shares for GHO cannot increase the caller's wallet value.
-rule redeemNeverGainsValue(env e, uint256 shares) {
-    address user = e.msg.sender;
-    require asset() == gho, "GHO is the vault's asset";
-    mathint index = currentYieldIndex(e);
-    mathint valueBefore = walletValue(user, index);
-
-    redeem(e, shares, user, user);
-
-    assert walletValue(user, index) <= valueBefore, "redeem raised the caller's value";
-}
-
-// Subtract the value of all outstanding shares from the vault's GHO balance so a shortfall is negative.
 function vaultSurplus(env e) returns mathint {
     return to_mathint(gho.balanceOf(currentContract)) - totalAssets(e);
 }

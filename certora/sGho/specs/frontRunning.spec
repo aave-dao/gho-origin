@@ -12,7 +12,7 @@ persistent ghost accrueG(uint120, uint16, uint40, uint256) returns uint120;
 
 /// Select earlier state-changing calls other than initialization, rate changes and pause controls.
 definition isUserAction(method f) returns bool =
-    !f.isView
+    !f.isView && !f.isPure
     && f.selector != sig:setTargetRate(uint16,uint40).selector
     && f.selector != sig:cancelPendingTargetRate().selector
     && f.selector != sig:pause().selector

@@ -29,7 +29,13 @@ contract sGhoHarness is sGhoInstance {
   function storedPendingTargetRate() external view returns (uint16) {
     return _getSGhoStorage().pendingTargetRate;
   }
-}
 
-/// @dev A second sGHO instance with independent storage for comparing vault quotes.
-contract sGhoPeerHarness is sGhoHarness {}
+  function accrueYieldIndex(
+    uint120 index,
+    uint16 rateBps,
+    uint40 start,
+    uint256 end
+  ) external pure returns (uint120) {
+    return _accrueYieldIndex(index, rateBps, start, end);
+  }
+}

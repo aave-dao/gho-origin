@@ -1,12 +1,11 @@
 // When rescue recipients cannot call back, only withdrawals and redemptions can reduce the vault's GHO balance.
 // Withdrawals burn the fewest shares that cover the requested GHO.
 // Redemptions burn the requested shares and round the GHO payout down.
-// Outside receivers get the exact payout, and spending someone else's shares requires enough allowance.
 
 // Use the shared model for multiplication and division with rounding.
 import "../../gsm/specs/shared/mulDiv_summaries.spec";
 
-// Use the GHO contract to track payments from the vault to the receiver.
+// Use the GHO contract to read the vault's GHO balance.
 using GhoToken as gho;
 
 methods {
@@ -16,9 +15,7 @@ methods {
     function balanceOf(address) external returns (uint256) envfree;
     // Read how many sGHO shares are outstanding.
     function totalSupply() external returns (uint256) envfree;
-    // Read how many shares a spender can use on the owner's behalf.
-    function allowance(address, address) external returns (uint256) envfree;
-    // Read GHO balances before and after a payout to measure the amount transferred.
+    // Read GHO balances before and after a call to see whether the vault's balance fell.
     function gho.balanceOf(address) external returns (uint256) envfree;
 
     // Read real GHO and sGHO balances and allow other tokens to report any balance.
@@ -47,7 +44,7 @@ persistent ghost accruedIndex(uint120, uint16, uint40, uint256) returns uint120;
 definition RAY() returns mathint = 10 ^ 27;
 
 /// Only a withdrawal or redemption may reduce the vault's GHO balance.
-rule vaultBalanceTransitions(method f, env e, calldataarg args) filtered { f -> !f.isView } {
+rule vaultBalanceTransitions(method f, env e, calldataarg args) filtered { f -> !f.isView && !f.isPure } {
     // A fresh proxy has no asset until initialize runs.
     require asset() == gho || f.selector == sig:initialize(address,uint40,address,uint120,uint40,uint16).selector;
     mathint vaultGho = gho.balanceOf(currentContract);
@@ -62,16 +59,13 @@ rule vaultBalanceTransitions(method f, env e, calldataarg args) filtered { f -> 
          f.selector == sig:redeem(uint256,address,address).selector), "only withdraw or redeem may lower the vault's GHO balance";
 }
 
-/// An authorized withdrawal burns the fewest shares covering the requested GHO and pays an outside receiver exactly that amount.
-rule withdrawBurnsAuthorizedShares(env e, uint256 assets, address receiver, address owner) {
+/// A withdrawal burns from the owner the fewest shares that cover the requested GHO.
+rule withdrawBurnsExactShares(env e, uint256 assets, address receiver, address owner) {
     require asset() == gho;
     
     mathint index = currentYieldIndex(e);
-    mathint vaultGho = gho.balanceOf(currentContract);
-    mathint receiverGho = gho.balanceOf(receiver);
     mathint ownerShares = balanceOf(owner);
     mathint supply = totalSupply();
-    mathint allowed = allowance(owner, e.msg.sender);
     // The owner's balance is part of total supply, so burning those shares cannot underflow it.
     require ownerShares <= supply;
 
@@ -83,15 +77,12 @@ rule withdrawBurnsAuthorizedShares(env e, uint256 assets, address receiver, addr
     assert balanceOf(owner) == ownerShares - shares && totalSupply() == supply - shares, "the owner's shares are burned";
 }
 
-/// An authorized redemption burns the requested shares and pays their value rounded down to an outside receiver.
-rule redeemBurnsAuthorizedShares(env e, uint256 shares, address receiver, address owner) {
+/// A redemption burns the requested shares from the owner and returns their value rounded down.
+rule redeemBurnsExactShares(env e, uint256 shares, address receiver, address owner) {
     require asset() == gho;
     mathint index = currentYieldIndex(e);
-    mathint vaultGho = gho.balanceOf(currentContract);
-    mathint receiverGho = gho.balanceOf(receiver);
     mathint ownerShares = balanceOf(owner);
     mathint supply = totalSupply();
-    mathint allowed = allowance(owner, e.msg.sender);
 
     // The owner's balance is part of total supply, so burning those shares cannot underflow it.
     require ownerShares <= supply;

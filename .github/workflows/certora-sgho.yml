@@ -32,6 +32,7 @@ jobs:
           cli-version: "8.20.3"
           auto-rerun-timeouts: "true"
           configurations: |-
+            certora/sGho/conf/accrualScaling.conf
             certora/sGho/conf/exitLimits.conf
             certora/sGho/conf/frontRunning.conf
             certora/sGho/conf/invariant.conf

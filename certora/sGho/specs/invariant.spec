@@ -2,6 +2,9 @@
 // Both the current rate and any scheduled rate stay within the vault's limit.
 // A scheduled rate starts after the last update. With no change scheduled, the stored pending rate is zero.
 // The stored share price is either zero or at least one GHO per share.
+// At a fixed timestamp, an entry cannot take the value of outstanding shares over the supply cap.
+
+import "../../gsm/specs/shared/mulDiv_summaries.spec";
 
 methods {
     // Read the contract's upper bound for current and scheduled rates.
@@ -16,10 +19,15 @@ methods {
     function storedPendingRateEffectiveAt() external returns (uint40) envfree;
     // Read the rate stored for the pending change.
     function storedPendingTargetRate() external returns (uint16) envfree;
+    function supplyCap() external returns (uint256) envfree;
+    function totalSupply() external returns (uint256) envfree;
 
     // Use the two index bounds below to check which values a checkpoint can store.
     function sGho._accrueYieldIndex(uint120 index, uint16 rate, uint40 fromTimestamp, uint256 toTimestamp)
         internal returns (uint120) => accrueG(index, rate, fromTimestamp, toTimestamp);
+    function Math.mulDiv(uint256 x, uint256 y, uint256 d, Math.Rounding rounding)
+        internal returns (uint256) => mulDivNondetRounding(x, y, d,
+            rounding == Math.Rounding.Ceil || rounding == Math.Rounding.Expand);
 }
 
 // Give identical starting indices, rates and timestamps the same modeled accrual result.
@@ -36,6 +44,7 @@ definition RAY() returns mathint = 10 ^ 27;
 /// The stored checkpoint cannot be later than the time it is read.
 invariant lastUpdateNotInFuture(env e)
     storedLastUpdate() <= e.block.timestamp
+    filtered { f -> !f.isPure }
     {
         preserved with (env eF) {
             require eF.block.timestamp <= e.block.timestamp, "calls happen before the time the invariant is read at";
@@ -44,12 +53,14 @@ invariant lastUpdateNotInFuture(env e)
 
 /// The stored current and scheduled rates never exceed MAX_SAFE_RATE.
 invariant ratesBounded()
-    storedTargetRate() <= MAX_SAFE_RATE() && storedPendingTargetRate() <= MAX_SAFE_RATE();
+    storedTargetRate() <= MAX_SAFE_RATE() && storedPendingTargetRate() <= MAX_SAFE_RATE()
+    filtered { f -> !f.isPure }
 
 /// A pending change starts strictly after the checkpoint, and both pending fields are zero when no change is scheduled.
 invariant pendingScheduleConsistent()
     (storedPendingRateEffectiveAt() == 0 || storedPendingRateEffectiveAt() > storedLastUpdate())
     && (storedPendingRateEffectiveAt() == 0 => storedPendingTargetRate() == 0)
+    filtered { f -> !f.isPure }
     {
         preserved with (env eF) {
             requireInvariant lastUpdateNotInFuture(eF);
@@ -58,4 +69,33 @@ invariant pendingScheduleConsistent()
 
 /// The stored index is either zero, as in a fresh proxy, or at least RAY.
 invariant yieldIndexAtLeastRay()
-    storedYieldIndex() == 0 || storedYieldIndex() >= RAY();
+    storedYieldIndex() == 0 || storedYieldIndex() >= RAY()
+    filtered { f -> !f.isPure }
+
+// Value all outstanding shares at the live index, using the vault's floor-to-wei convention.
+function outstandingAssets(env e) returns mathint {
+    return (totalSupply() * currentYieldIndex(e)) / RAY();
+}
+
+/// An entry that starts within the cap must finish within it. Above the cap, only a zero-size entry may succeed.
+rule entryRespectsSupplyCap(method f, env e, uint256 amount, address receiver)
+filtered {
+    f -> f.selector == sig:deposit(uint256,address).selector
+      || f.selector == sig:mint(uint256,address).selector
+      || f.selector == sig:depositWithPermit(uint256,address,uint256,IsGho.SignatureParams).selector
+} {
+    mathint cap = supplyCap() * 10 ^ 18;
+    mathint before = outstandingAssets(e);
+
+    if (f.selector == sig:deposit(uint256,address).selector) {
+        deposit(e, amount, receiver);
+    } else if (f.selector == sig:mint(uint256,address).selector) {
+        mint(e, amount, receiver);
+    } else {
+        uint256 deadline; IsGho.SignatureParams signature;
+        depositWithPermit(e, amount, receiver, deadline, signature);
+    }
+
+    assert before <= cap => outstandingAssets(e) <= cap, "entry crossed the supply cap";
+    assert before > cap => amount == 0, "a positive entry succeeded above the supply cap";
+}

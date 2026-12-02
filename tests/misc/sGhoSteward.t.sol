@@ -31,12 +31,17 @@ contract sGhoStewardTest is TestSGhoBase {
 
     steward = _deploySteward({
       owner: governance,
-      council: riskCouncil,
       sGhoAddress: address(sgho),
       collectorAddress: collector,
       maxFundingAmount: MAX_FUNDING_AMOUNT
     });
     sgho.grantRole(sgho.YIELD_MANAGER_ROLE(), address(steward));
+
+    vm.startPrank(governance);
+    steward.grantRole(RATE_MANAGER_ROLE, riskCouncil);
+    steward.grantRole(SUPPLY_CAP_MANAGER_ROLE, riskCouncil);
+    steward.grantRole(FUNDING_MANAGER_ROLE, riskCouncil);
+    vm.stopPrank();
   }
 
   // ========================================
@@ -47,18 +52,6 @@ contract sGhoStewardTest is TestSGhoBase {
     vm.expectRevert(IsGhoSteward.ZeroAddress.selector);
     _deploySteward({
       owner: address(0),
-      council: riskCouncil,
-      sGhoAddress: address(sgho),
-      collectorAddress: collector,
-      maxFundingAmount: MAX_FUNDING_AMOUNT
-    });
-  }
-
-  function test_revert_constructor_zeroRiskCouncil() public {
-    vm.expectRevert(IsGhoSteward.ZeroAddress.selector);
-    _deploySteward({
-      owner: governance,
-      council: address(0),
       sGhoAddress: address(sgho),
       collectorAddress: collector,
       maxFundingAmount: MAX_FUNDING_AMOUNT
@@ -69,7 +62,6 @@ contract sGhoStewardTest is TestSGhoBase {
     vm.expectRevert(IsGhoSteward.ZeroAddress.selector);
     _deploySteward({
       owner: governance,
-      council: riskCouncil,
       sGhoAddress: address(0),
       collectorAddress: collector,
       maxFundingAmount: MAX_FUNDING_AMOUNT
@@ -80,7 +72,6 @@ contract sGhoStewardTest is TestSGhoBase {
     vm.expectRevert(IsGhoSteward.ZeroAddress.selector);
     _deploySteward({
       owner: governance,
-      council: riskCouncil,
       sGhoAddress: address(sgho),
       collectorAddress: address(0),
       maxFundingAmount: MAX_FUNDING_AMOUNT
@@ -91,7 +82,6 @@ contract sGhoStewardTest is TestSGhoBase {
     vm.expectRevert(bytes(''));
     _deploySteward({
       owner: governance,
-      council: riskCouncil,
       sGhoAddress: makeAddr('sGhoWithoutCode'),
       collectorAddress: collector,
       maxFundingAmount: MAX_FUNDING_AMOUNT
@@ -101,12 +91,62 @@ contract sGhoStewardTest is TestSGhoBase {
   function test_constructor_maxFundingAmount(uint256 maxFundingAmount) public {
     sGhoSteward newSteward = _deploySteward({
       owner: governance,
-      council: riskCouncil,
       sGhoAddress: address(sgho),
       collectorAddress: collector,
       maxFundingAmount: maxFundingAmount
     });
     assertEq(newSteward.getMaxFundingAmount(), maxFundingAmount);
+  }
+
+  /// @dev The constructor grants `DEFAULT_ADMIN_ROLE` to the owner and no other role
+  function test_constructor_grantsOnlyAdmin() public {
+    sGhoSteward newSteward = _deploySteward({
+      owner: governance,
+      sGhoAddress: address(sgho),
+      collectorAddress: collector,
+      maxFundingAmount: MAX_FUNDING_AMOUNT
+    });
+
+    assertTrue(newSteward.hasRole(DEFAULT_ADMIN_ROLE, governance));
+    assertFalse(newSteward.hasRole(RATE_MANAGER_ROLE, governance));
+    assertFalse(newSteward.hasRole(SUPPLY_CAP_MANAGER_ROLE, governance));
+    assertFalse(newSteward.hasRole(FUNDING_MANAGER_ROLE, governance));
+    assertFalse(newSteward.hasRole(DEFAULT_ADMIN_ROLE, riskCouncil));
+    assertFalse(newSteward.hasRole(RATE_MANAGER_ROLE, riskCouncil));
+    assertFalse(newSteward.hasRole(SUPPLY_CAP_MANAGER_ROLE, riskCouncil));
+    assertFalse(newSteward.hasRole(FUNDING_MANAGER_ROLE, riskCouncil));
+  }
+
+  /// @dev A deployer can set up the roles, hand the admin role to governance and renounce its own
+  function test_setup_deployerHandsOverToGovernance() public {
+    address deployer = makeAddr('deployer');
+    sGhoSteward newSteward = _deploySteward({
+      owner: deployer,
+      sGhoAddress: address(sgho),
+      collectorAddress: collector,
+      maxFundingAmount: MAX_FUNDING_AMOUNT
+    });
+
+    vm.startPrank(deployer);
+    newSteward.grantRole(RATE_MANAGER_ROLE, riskCouncil);
+    newSteward.grantRole(SUPPLY_CAP_MANAGER_ROLE, riskCouncil);
+    newSteward.grantRole(FUNDING_MANAGER_ROLE, riskCouncil);
+    newSteward.grantRole(DEFAULT_ADMIN_ROLE, governance);
+    newSteward.renounceRole(DEFAULT_ADMIN_ROLE, deployer);
+    vm.stopPrank();
+
+    assertFalse(newSteward.hasRole(DEFAULT_ADMIN_ROLE, deployer));
+    assertFalse(newSteward.hasRole(RATE_MANAGER_ROLE, deployer));
+    assertFalse(newSteward.hasRole(SUPPLY_CAP_MANAGER_ROLE, deployer));
+    assertFalse(newSteward.hasRole(FUNDING_MANAGER_ROLE, deployer));
+    assertTrue(newSteward.hasRole(DEFAULT_ADMIN_ROLE, governance));
+    assertTrue(newSteward.hasRole(RATE_MANAGER_ROLE, riskCouncil));
+    assertTrue(newSteward.hasRole(SUPPLY_CAP_MANAGER_ROLE, riskCouncil));
+    assertTrue(newSteward.hasRole(FUNDING_MANAGER_ROLE, riskCouncil));
+
+    vm.expectRevert(_craftError(deployer, DEFAULT_ADMIN_ROLE));
+    vm.prank(deployer);
+    newSteward.grantRole(RATE_MANAGER_ROLE, deployer);
   }
 
   function test_initial() public view {
@@ -636,17 +676,20 @@ contract sGhoStewardTest is TestSGhoBase {
     );
     l2Steward = _deploySteward({
       owner: governance,
-      council: riskCouncil,
       sGhoAddress: address(l2),
       collectorAddress: collector,
       maxFundingAmount: MAX_FUNDING_AMOUNT
     });
+    vm.startPrank(governance);
+    l2Steward.grantRole(RATE_MANAGER_ROLE, riskCouncil);
+    l2Steward.grantRole(SUPPLY_CAP_MANAGER_ROLE, riskCouncil);
+    l2Steward.grantRole(FUNDING_MANAGER_ROLE, riskCouncil);
+    vm.stopPrank();
     l2.grantRole(l2.YIELD_MANAGER_ROLE(), address(l2Steward));
   }
 
   function _deploySteward(
     address owner,
-    address council,
     address sGhoAddress,
     address collectorAddress,
     uint256 maxFundingAmount
@@ -654,7 +697,6 @@ contract sGhoStewardTest is TestSGhoBase {
     return
       new sGhoSteward({
         owner: owner,
-        riskCouncil: council,
         sGho: sGhoAddress,
         collector: collectorAddress,
         maxFundingAmount: maxFundingAmount

@@ -49,25 +49,14 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
 
   /**
    * @dev Constructor.
+   * @dev Grants only `DEFAULT_ADMIN_ROLE`. Every other role is granted by the admin afterwards.
    * @param owner Address granted `DEFAULT_ADMIN_ROLE`
-   * @param riskCouncil Address granted every other role
    * @param sGho Address of the sGho contract
    * @param collector Address of the collector funding sGho
    * @param maxFundingAmount Maximum amount of GHO a single funding can send
    */
-  constructor(
-    address owner,
-    address riskCouncil,
-    address sGho,
-    address collector,
-    uint256 maxFundingAmount
-  ) {
-    if (
-      owner == address(0) ||
-      riskCouncil == address(0) ||
-      sGho == address(0) ||
-      collector == address(0)
-    ) {
+  constructor(address owner, address sGho, address collector, uint256 maxFundingAmount) {
+    if (owner == address(0) || sGho == address(0) || collector == address(0)) {
       revert ZeroAddress();
     }
 
@@ -77,11 +66,6 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
     _maxFundingAmount = maxFundingAmount;
 
     _grantRole(DEFAULT_ADMIN_ROLE, owner);
-
-    // Initially all roles except `DEFAULT_ADMIN_ROLE` will be granted to the `riskCouncil`
-    _grantRole(RATE_MANAGER_ROLE, riskCouncil);
-    _grantRole(SUPPLY_CAP_MANAGER_ROLE, riskCouncil);
-    _grantRole(FUNDING_MANAGER_ROLE, riskCouncil);
   }
 
   /// @inheritdoc IsGhoSteward

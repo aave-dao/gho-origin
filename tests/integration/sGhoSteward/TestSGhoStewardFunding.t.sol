@@ -129,12 +129,16 @@ contract TestSGhoStewardFunding is Test {
 
     STEWARD = new sGhoSteward({
       owner: governance,
-      riskCouncil: riskCouncil,
       sGho: address(SGHO),
       collector: COLLECTOR,
       maxFundingAmount: MAX_FUNDING_AMOUNT
     });
     AAVE.grantFundsAdmin(address(STEWARD));
+    vm.startPrank(governance);
+    STEWARD.grantRole(STEWARD.RATE_MANAGER_ROLE(), riskCouncil);
+    STEWARD.grantRole(STEWARD.SUPPLY_CAP_MANAGER_ROLE(), riskCouncil);
+    STEWARD.grantRole(STEWARD.FUNDING_MANAGER_ROLE(), riskCouncil);
+    vm.stopPrank();
 
     // Depositors, so sGHO owes more GHO than it holds once yield accrues
     deal(address(GHO), user, DEPOSIT);
@@ -360,11 +364,13 @@ contract TestSGhoStewardFunding is Test {
   function test_revert_fund_stewardNotFundsAdmin() external {
     sGhoSteward steward = new sGhoSteward({
       owner: governance,
-      riskCouncil: riskCouncil,
       sGho: address(SGHO),
       collector: COLLECTOR,
       maxFundingAmount: MAX_FUNDING_AMOUNT
     });
+    bytes32 fundingManagerRole = steward.FUNDING_MANAGER_ROLE();
+    vm.prank(governance);
+    steward.grantRole(fundingManagerRole, riskCouncil);
 
     vm.expectRevert(ICollector.OnlyFundsAdmin.selector);
     vm.prank(riskCouncil);

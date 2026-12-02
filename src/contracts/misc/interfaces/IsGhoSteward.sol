@@ -9,12 +9,12 @@ import {IsGho} from '../../sgho/interfaces/IsGho.sol';
  */
 interface IsGhoSteward {
   /**
-   * @dev Event is emitted whenever the `targetRate` is updated.
+   * @dev Event is emitted whenever a `targetRate` update is scheduled.
    * @param caller Message sender, who initiated the update
-   * @param targetRate Target rate set in `sGHO`
+   * @param targetRate Target rate scheduled in `sGHO`
    * @param effectiveAt Timestamp at which the target rate takes effect on `sGHO`
    */
-  event TargetRateUpdated(address indexed caller, uint16 targetRate, uint40 effectiveAt);
+  event TargetRateScheduled(address indexed caller, uint16 targetRate, uint40 effectiveAt);
 
   /**
    * @dev Event is emitted whenever a scheduled `targetRate` update is cancelled.

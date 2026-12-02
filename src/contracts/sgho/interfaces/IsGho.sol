@@ -19,22 +19,37 @@ interface IsGho {
   }
 
   /**
-   * @notice Emitted when a target rate update is set or scheduled.
-   * @dev At initialization, `effectiveAt` is the initial checkpoint timestamp.
-   * @param newRate The new target rate.
+   * @notice Emitted when the yield index and the target rate are set at initialization.
+   * @param yieldIndex The initial yield index, expressed in RAY.
+   * @param targetRate The initial target rate, in basis points.
+   * @param timestamp The timestamp of the initial yield index. It is never in the future.
+   */
+  event YieldInitialized(uint256 yieldIndex, uint256 targetRate, uint256 timestamp);
+
+  /**
+   * @notice Emitted when a target rate update is scheduled.
+   * @param newRate The scheduled target rate, in basis points.
    * @param effectiveAt The timestamp at which the new rate takes effect.
+   */
+  event TargetRateScheduled(uint256 newRate, uint256 effectiveAt);
+
+  /**
+   * @notice Emitted when the yield index is updated.
+   * @param timestamp The timestamp of the yield index, which can be earlier than the block timestamp.
+   * @param yieldIndex The yield index, expressed in RAY.
+   */
+  event YieldIndexUpdated(uint256 timestamp, uint256 yieldIndex);
+
+  /**
+   * @notice Emitted when the target rate is updated.
+   * @dev A scheduled update emits it when it is applied, which can be after `effectiveAt`.
+   * @param newRate The new target rate, in basis points.
+   * @param effectiveAt The timestamp from which the new rate applies. It is never in the future.
    */
   event TargetRateUpdated(uint256 newRate, uint256 effectiveAt);
 
   /**
-   * @notice Emitted when the yield index is checkpointed.
-   * @param timestamp The timestamp of the checkpoint, which can be earlier than the block timestamp.
-   * @param currentRate The yield index at the checkpoint, expressed in RAY.
-   */
-  event ExchangeRateUpdated(uint256 timestamp, uint256 currentRate);
-
-  /**
-   * @notice Emitted when a scheduled target rate update is cancelled.
+   * @notice Emitted when a scheduled target rate update is cancelled or replaced.
    * @param rate The cancelled target rate.
    * @param effectiveAt The timestamp at which the cancelled rate would have taken effect.
    */

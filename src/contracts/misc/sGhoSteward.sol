@@ -44,7 +44,7 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
     }
 
     _sGho.setTargetRate(targetRate, effectiveAt);
-    emit TargetRateUpdated(msg.sender, targetRate, effectiveAt);
+    emit TargetRateScheduled(msg.sender, targetRate, effectiveAt);
   }
 
   /// @inheritdoc IsGhoSteward

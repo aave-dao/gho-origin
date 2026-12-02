@@ -122,8 +122,7 @@ abstract contract sGho is
 
     _getSGhoStorage().supplyCap = initialSupplyCap;
     _setCheckpoint(initialYieldIndex, initialLastUpdate, initialTargetRate);
-    emit TargetRateUpdated(initialTargetRate, initialLastUpdate);
-    emit ExchangeRateUpdated(initialLastUpdate, initialYieldIndex);
+    emit YieldInitialized(initialYieldIndex, initialTargetRate, initialLastUpdate);
   }
 
   /// @inheritdoc IsGho
@@ -167,17 +166,23 @@ abstract contract sGho is
     }
 
     _applyPendingTargetRate();
-    emit TargetRateUpdated(newRate, effectiveAt);
 
     sGhoStorage storage $ = _getSGhoStorage();
+    uint40 pendingEffectiveAt = $.pendingRateEffectiveAt;
+    if (pendingEffectiveAt != 0) {
+      emit PendingTargetRateCancelled($.pendingTargetRate, pendingEffectiveAt);
+    }
+    emit TargetRateScheduled(newRate, effectiveAt);
+
     if (effectiveAt == block.timestamp) {
       // Checkpoint the index with the old rate before changing it
       uint120 newYieldIndex = _getCurrentYieldIndex();
       bool alreadyCheckpointed = $.lastUpdate == block.timestamp;
       _setCheckpoint(newYieldIndex, block.timestamp.toUint40(), newRate);
       if (!alreadyCheckpointed) {
-        emit ExchangeRateUpdated(block.timestamp, newYieldIndex);
+        emit YieldIndexUpdated(block.timestamp, newYieldIndex);
       }
+      emit TargetRateUpdated(newRate, effectiveAt);
     } else {
       $.pendingRateEffectiveAt = effectiveAt;
       $.pendingTargetRate = newRate;
@@ -357,7 +362,8 @@ abstract contract sGho is
     if (!pendingDue) return;
 
     _setCheckpoint(index, timestamp, rate);
-    emit ExchangeRateUpdated(timestamp, index);
+    emit YieldIndexUpdated(timestamp, index);
+    emit TargetRateUpdated(rate, timestamp);
   }
 
   /**

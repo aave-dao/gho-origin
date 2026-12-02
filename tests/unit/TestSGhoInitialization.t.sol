@@ -82,30 +82,20 @@ contract TestSGhoInitialization is TestSGhoBase {
     });
   }
 
-  function test_initialize_emitsCheckpointEvents() external {
-    address impl = address(new sGhoInstance());
+  function test_initialize_emitsYieldInitialized() external {
     vm.warp(block.timestamp + 1 days);
     uint120 initialYieldIndex = (RAY + 1e25).toUint120();
     uint40 initialLastUpdate = (block.timestamp - 1 days).toUint40();
 
-    vm.expectEmit(true, true, true, true);
-    emit IsGho.TargetRateUpdated(1000, initialLastUpdate);
-    vm.expectEmit(true, true, true, true);
-    emit IsGho.ExchangeRateUpdated(initialLastUpdate, initialYieldIndex);
-    new TransparentUpgradeableProxy(
-      impl,
-      Admin,
-      abi.encodeCall(
-        sGhoInstance.initialize,
-        (
-          address(gho),
-          SUPPLY_CAP_UNITS,
-          address(this),
-          initialYieldIndex,
-          initialLastUpdate,
-          uint16(1000)
-        )
-      )
+    vm.recordLogs();
+    sGho newSgho = _deploySGho(initialYieldIndex, initialLastUpdate, 1000);
+
+    Vm.Log[] memory logs = _yieldLogs(address(newSgho));
+    assertEq(logs.length, 1, 'Unexpected number of events');
+    _assertLog(
+      logs[0],
+      IsGho.YieldInitialized.selector,
+      abi.encode(initialYieldIndex, 1000, initialLastUpdate)
     );
   }
 

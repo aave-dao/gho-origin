@@ -169,7 +169,7 @@ contract TestSGhoBase is TestnetProcedures {
 
   /// @dev Reads the raw (persisted) sGho storage, bypassing the lazy pending-aware getters.
   /// The plain casts truncate deliberately: they extract the fields of the packed slot.
-  /// @dev Returns the recorded rate and yield index events of `vault`, in emission order
+  /// @dev Returns the recorded yield and target rate events of `vault`, in emission order
   function _yieldLogs(address vault) internal returns (Vm.Log[] memory) {
     Vm.Log[] memory logs = vm.getRecordedLogs();
     Vm.Log[] memory yieldLogs = new Vm.Log[](logs.length);
@@ -178,10 +178,8 @@ contract TestSGhoBase is TestnetProcedures {
       if (logs[i].emitter != vault || logs[i].topics.length == 0) continue;
       bytes32 topic = logs[i].topics[0];
       if (
-        topic == IsGho.YieldInitialized.selector ||
+        topic == IsGho.YieldUpdated.selector ||
         topic == IsGho.TargetRateScheduled.selector ||
-        topic == IsGho.YieldIndexUpdated.selector ||
-        topic == IsGho.TargetRateUpdated.selector ||
         topic == IsGho.PendingTargetRateCancelled.selector
       ) {
         yieldLogs[count++] = logs[i];

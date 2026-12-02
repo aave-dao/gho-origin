@@ -82,7 +82,7 @@ contract TestSGhoInitialization is TestSGhoBase {
     });
   }
 
-  function test_initialize_emitsYieldInitialized() external {
+  function test_initialize_emitsYieldUpdated() external {
     vm.warp(block.timestamp + 1 days);
     uint120 initialYieldIndex = (RAY + 1e25).toUint120();
     uint40 initialLastUpdate = (block.timestamp - 1 days).toUint40();
@@ -94,7 +94,7 @@ contract TestSGhoInitialization is TestSGhoBase {
     assertEq(logs.length, 1, 'Unexpected number of events');
     _assertLog(
       logs[0],
-      IsGho.YieldInitialized.selector,
+      IsGho.YieldUpdated.selector,
       abi.encode(initialYieldIndex, 1000, initialLastUpdate)
     );
   }

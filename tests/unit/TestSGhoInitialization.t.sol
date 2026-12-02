@@ -82,10 +82,16 @@ contract TestSGhoInitialization is TestSGhoBase {
     });
   }
 
-  function test_initialize_emitsYieldIndexSynced() external {
+  function test_initialize_emitsCheckpointEvents() external {
     address impl = address(new sGhoInstance());
+    vm.warp(block.timestamp + 1 days);
+    uint120 initialYieldIndex = (RAY + 1e25).toUint120();
+    uint40 initialLastUpdate = (block.timestamp - 1 days).toUint40();
+
     vm.expectEmit(true, true, true, true);
-    emit IsGho.YieldIndexSynced(RAY, block.timestamp, 1000);
+    emit IsGho.TargetRateUpdated(1000, initialLastUpdate);
+    vm.expectEmit(true, true, true, true);
+    emit IsGho.ExchangeRateUpdated(initialLastUpdate, initialYieldIndex);
     new TransparentUpgradeableProxy(
       impl,
       Admin,
@@ -95,8 +101,8 @@ contract TestSGhoInitialization is TestSGhoBase {
           address(gho),
           SUPPLY_CAP_UNITS,
           address(this),
-          RAY.toUint120(),
-          block.timestamp.toUint40(),
+          initialYieldIndex,
+          initialLastUpdate,
           uint16(1000)
         )
       )
@@ -130,7 +136,7 @@ contract TestSGhoInitialization is TestSGhoBase {
 
   function test_revert_initialize_timestampInFuture() external {
     address impl = address(new sGhoInstance());
-    vm.expectRevert(IsGho.SyncTimestampInFuture.selector);
+    vm.expectRevert(IsGho.LastUpdateInFuture.selector);
     new TransparentUpgradeableProxy(
       impl,
       Admin,
@@ -186,6 +192,14 @@ contract TestSGhoInitialization is TestSGhoBase {
         )
       )
     );
+  }
+
+  function test_initialize_maxSafeRate() external {
+    sGho newSgho = _deploySGho(RAY.toUint120(), block.timestamp.toUint40(), MAX_SAFE_RATE);
+
+    assertEq(newSgho.targetRate(), MAX_SAFE_RATE, 'Target rate should be the max rate');
+    assertEq(newSgho.yieldIndex(), RAY, 'Yield index mismatch');
+    assertEq(newSgho.lastUpdate(), block.timestamp, 'Last update mismatch');
   }
 
   function test_revision() external view {

@@ -88,6 +88,17 @@ contract sGhoStewardTest is TestSGhoBase {
     });
   }
 
+  function test_revert_constructor_sGhoWithoutCode() public {
+    vm.expectRevert(bytes(''));
+    _deploySteward({
+      owner: governance,
+      council: riskCouncil,
+      sGhoAddress: makeAddr('sGhoWithoutCode'),
+      collectorAddress: collector,
+      maxFundingAmount: MAX_FUNDING_AMOUNT
+    });
+  }
+
   function test_constructor_maxFundingAmount(uint256 maxFundingAmount) public {
     sGhoSteward newSteward = _deploySteward({
       owner: governance,

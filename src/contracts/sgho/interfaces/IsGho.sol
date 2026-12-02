@@ -19,43 +19,35 @@ interface IsGho {
   }
 
   /**
-   * @dev Emitted when a target rate update is set or scheduled.
+   * @notice Emitted when a target rate update is set or scheduled.
+   * @dev At initialization, `effectiveAt` is the initial checkpoint timestamp.
    * @param newRate The new target rate.
    * @param effectiveAt The timestamp at which the new rate takes effect.
    */
   event TargetRateUpdated(uint256 newRate, uint256 effectiveAt);
 
   /**
-   * @dev Emitted when the timestamp and yield index are updated.
-   * @param timestamp The timestamp of the checkpoint, which can precede the block timestamp when
-   * a scheduled rate change is applied lazily.
-   * @param currentRate The current yield index.
+   * @notice Emitted when the yield index is checkpointed.
+   * @param timestamp The timestamp of the checkpoint, which can be earlier than the block timestamp.
+   * @param currentRate The yield index at the checkpoint, expressed in RAY.
    */
   event ExchangeRateUpdated(uint256 timestamp, uint256 currentRate);
 
   /**
-   * @dev Emitted when the yield index checkpoint is set at initialization.
-   * @param newYieldIndex The new yield index.
-   * @param newLastUpdate The new checkpoint timestamp.
-   * @param newTargetRate The new target rate.
-   */
-  event YieldIndexSynced(uint256 newYieldIndex, uint256 newLastUpdate, uint256 newTargetRate);
-
-  /**
-   * @dev Emitted when a scheduled rate change is cancelled.
+   * @notice Emitted when a scheduled target rate update is cancelled.
    * @param rate The cancelled target rate.
    * @param effectiveAt The timestamp at which the cancelled rate would have taken effect.
    */
   event PendingTargetRateCancelled(uint256 rate, uint256 effectiveAt);
 
   /**
-   * @dev Emitted when the supply cap is updated.
+   * @notice Emitted when the supply cap is updated.
    * @param newSupplyCap The new supply cap.
    */
   event SupplyCapUpdated(uint256 newSupplyCap);
 
   /**
-   * @notice Thrown if the target rate is set to a value greater than the max rate.
+   * @notice Thrown when the target rate is set to a value greater than the max rate.
    */
   error MaxRateExceeded();
 
@@ -65,38 +57,37 @@ interface IsGho {
   error ZeroAddressNotAllowed();
 
   /**
-   * @notice Thrown if the yield accrued since the last checkpoint exceeds the supported range.
+   * @notice Thrown when the yield accrued since the last checkpoint exceeds the supported range.
    */
   error YieldIndexOverflow();
 
   /**
-   * @notice Thrown if a target rate update is scheduled with an effective timestamp in the past.
+   * @notice Thrown when a target rate update is scheduled with an effective timestamp in the past.
    */
   error EffectiveTimestampInPast();
 
   /**
-   * @notice Thrown if the yield index checkpoint is set with a timestamp in the future.
+   * @notice Thrown when the initial checkpoint timestamp is in the future.
    */
-  error SyncTimestampInFuture();
+  error LastUpdateInFuture();
 
   /**
-   * @notice Thrown if the yield index checkpoint is set with a value below its RAY genesis value.
+   * @notice Thrown when the initial yield index is below RAY.
    */
   error YieldIndexTooLow();
 
   /**
-   * @notice Thrown if there is no scheduled rate change to cancel, or it is already effective.
+   * @notice Thrown when there is no scheduled update to cancel, or it is already effective.
    */
   error NoPendingTargetRate();
 
   /**
    * @notice Deposits GHO into the vault using permit and mints sGHO shares to the receiver.
-   * @dev This function allows users to deposit GHO without requiring a separate approve transaction.
-   * The permit is used to approve the vault to spend the user's GHO tokens.
+   * @dev A failed permit call is ignored.
    * @param assets The amount of GHO to deposit.
    * @param receiver The address that will receive the sGHO shares.
-   * @param deadline Maximum timestamp at which intent can be executed/signature is valid (must be in the future)
-   * @param sig A `secp256k1` signature params from `msgSender()`.
+   * @param deadline The timestamp until which the signature is valid.
+   * @param sig The signature of the caller.
    * @return The amount of sGHO shares minted.
    */
   function depositWithPermit(
@@ -107,47 +98,39 @@ interface IsGho {
   ) external returns (uint256);
 
   /**
-   * @notice Pauses the contract, can be called by `PAUSE_GUARDIAN_ROLE`.
-   * Emits a {Paused} event.
+   * @notice Pauses the contract.
+   * @dev Only callable by `PAUSE_GUARDIAN_ROLE`.
    */
   function pause() external;
 
   /**
-   * @notice Unpauses the contract, can be called by `PAUSE_GUARDIAN_ROLE`.
-   * Emits a {Unpaused} event.
+   * @notice Unpauses the contract.
+   * @dev Only callable by `PAUSE_GUARDIAN_ROLE`.
    */
   function unpause() external;
 
   /**
    * @notice Schedules a target rate update that takes effect at `effectiveAt`.
-   * @dev This function can only be called by an address with the YIELD_MANAGER role.
-   * The new rate must not exceed `MAX_SAFE_RATE` (5000 basis points).
-   * @dev The index is checkpointed at `effectiveAt`, not at execution time, so scheduling the same
-   * rate with the same `effectiveAt` on every chain keeps the yield indexes identical. Views
-   * resolve a due update immediately; the next rate update, deposit or withdrawal persists it.
-   * @dev A pending update that is not yet effective is overwritten. Across chains, the overwrite
-   * must execute either before the pending `effectiveAt` on every chain or after it on every
-   * chain. A straddle desyncs the indexes.
-   * @dev `effectiveAt == block.timestamp` applies the update now, at the chain-local time. Only
-   * suitable for single-chain deployments.
-   * @param newRate The new annual rate in basis points, compounded every second
-   * (e.g., 1000 for 10%).
-   * @param effectiveAt The timestamp at which the new rate takes effect (must not be in the past).
+   * @dev Only callable by `YIELD_MANAGER_ROLE`.
+   * @dev Reverts if the new rate exceeds `MAX_SAFE_RATE`.
+   * @dev Overwrites a scheduled update that is not yet effective.
+   * @dev The yield index is checkpointed at `effectiveAt`, not at execution time.
+   * @param newRate The new annual rate, in basis points.
+   * @param effectiveAt The timestamp at which the new rate takes effect.
    */
   function setTargetRate(uint16 newRate, uint40 effectiveAt) external;
 
   /**
-   * @notice Cancels the scheduled rate change, without checkpointing the yield index.
-   * @dev This function can only be called by an address with the YIELD_MANAGER role.
-   * @dev Reverts if no change is scheduled or it is already effective. Across chains, the cancel
-   * must execute before the pending `effectiveAt` on every chain.
+   * @notice Cancels the scheduled target rate update.
+   * @dev Only callable by `YIELD_MANAGER_ROLE`.
+   * @dev Reverts with `NoPendingTargetRate` if no update is scheduled or it is already effective.
    */
   function cancelPendingTargetRate() external;
 
   /**
    * @notice Sets the supply cap for the vault.
-   * @dev This function can only be called by an address with the YIELD_MANAGER role.
-   * @dev Supply cap is in whole GHO units (no decimals).
+   * @dev Only callable by `YIELD_MANAGER_ROLE`.
+   * @dev Supply cap is in whole assets (not scaled by decimals).
    * @param newSupplyCap The new supply cap.
    */
   function setSupplyCap(uint256 newSupplyCap) external;
@@ -160,32 +143,31 @@ interface IsGho {
 
   /**
    * @notice Returns the timestamp of the last time the yield index was updated.
-   * @dev Reflects a scheduled rate change once it is effective, even before it is persisted.
+   * @dev Accounts for a scheduled update once it is effective.
    * @return The Unix timestamp of the last update.
    */
   function lastUpdate() external view returns (uint256);
 
   /**
    * @notice Returns the total supply cap of the vault.
-   * @dev Supply cap is in whole GHO units (no decimals).
+   * @dev Supply cap is in whole assets (not scaled by decimals).
    * @return The total supply cap.
    */
   function supplyCap() external view returns (uint256);
 
   /**
    * @notice Returns the current target rate for yield generation.
-   * @dev Annual rate in basis points (1% = 100), compounded every second.
-   * @dev Reflects a scheduled rate change once it is effective, even before it is persisted.
+   * @dev Annual rate in basis points, compounded every second.
+   * @dev Accounts for a scheduled update once it is effective.
    * @return The target rate in basis points.
    */
   function targetRate() external view returns (uint16);
 
   /**
    * @notice Returns the yield index at the last checkpoint.
-   * @dev Excludes yield accrued since the checkpoint; `convertToAssets(RAY)` gives the live index.
-   * Index scale is in RAY.
-   * @dev Reflects a scheduled rate change once it is effective, even before it is persisted.
-   * @return The yield index at the last checkpoint.
+   * @dev Use `convertToAssets(RAY)` to calculate the current index, including yield accrued since the last checkpoint.
+   * @dev Accounts for a scheduled update once it is effective.
+   * @return The yield index at the last checkpoint, expressed in RAY.
    */
   function yieldIndex() external view returns (uint256);
 
@@ -199,29 +181,29 @@ interface IsGho {
 
   /**
    * @notice Returns the maximum safe rate for the vault.
-   * @dev Maximum annual rate in basis points, compounded every second (50%)
+   * @dev Maximum annual rate in basis points, compounded every second.
    * @return The maximum safe rate.
    */
   function MAX_SAFE_RATE() external view returns (uint16);
 
   /**
-   * @notice Returns the role identifier for the Pause Guardian.
-   * @dev This role has permissions to pause/unpause sGho.
-   * @return The keccak256 hash of "PAUSE_GUARDIAN_ROLE".
+   * @notice Returns the identifier of the Pause Guardian role.
+   * @dev This role can pause and unpause the contract.
+   * @return The role identifier.
    */
   function PAUSE_GUARDIAN_ROLE() external view returns (bytes32);
 
   /**
-   * @notice Returns the role identifier for the Token Rescuer.
-   * @dev This role has permissions to rescue tokens held on the contract.
-   * @return The keccak256 hash of "TOKEN_RESCUER_ROLE".
+   * @notice Returns the identifier of the Token Rescuer role.
+   * @dev This role can rescue tokens held by the contract.
+   * @return The role identifier.
    */
   function TOKEN_RESCUER_ROLE() external view returns (bytes32);
 
   /**
-   * @notice Returns the role identifier for the Yield Manager.
-   * @dev This role has permissions to update the target rate.
-   * @return The keccak256 hash of "YIELD_MANAGER_ROLE".
+   * @notice Returns the identifier of the Yield Manager role.
+   * @dev This role can update the target rate and the supply cap.
+   * @return The role identifier.
    */
   function YIELD_MANAGER_ROLE() external view returns (bytes32);
 }

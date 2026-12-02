@@ -67,9 +67,9 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
     uint256 expectedIndex = _emulateYieldIndex(sgho.yieldIndex(), 1000, 30 days);
 
     vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.ExchangeRateUpdated(block.timestamp, expectedIndex);
-    vm.expectEmit(true, true, true, true, address(sgho));
     emit IsGho.TargetRateUpdated(2000, block.timestamp);
+    vm.expectEmit(true, true, true, true, address(sgho));
+    emit IsGho.ExchangeRateUpdated(block.timestamp, expectedIndex);
     vm.prank(yManager);
     sgho.setTargetRate(2000, block.timestamp.toUint40());
 
@@ -265,9 +265,9 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
     vm.expectEmit(true, true, true, true, address(sgho));
     emit IsGho.ExchangeRateUpdated(effectiveAt, indexAtEffective);
     vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.ExchangeRateUpdated(block.timestamp, indexNow);
-    vm.expectEmit(true, true, true, true, address(sgho));
     emit IsGho.TargetRateUpdated(3000, block.timestamp);
+    vm.expectEmit(true, true, true, true, address(sgho));
+    emit IsGho.ExchangeRateUpdated(block.timestamp, indexNow);
     vm.prank(yManager);
     sgho.setTargetRate(3000, block.timestamp.toUint40());
 

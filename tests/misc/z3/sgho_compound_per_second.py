@@ -78,6 +78,12 @@ def proveValid(s, propertyDescription, property, assumptions=[]):
     print("=" * len(propertyDescriptionOutput))
     print(propertyDescriptionOutput)
 
+    if s.check(*assumptions) != sat:
+        print("❌ Assumptions are not satisfiable.")
+        failures.append(propertyDescription)
+        print("=" * len(propertyDescriptionOutput))
+        return
+
     result = s.check(Not(property), *assumptions)
     if result == sat:
         print("❌ Property is not valid:")
@@ -166,7 +172,8 @@ proveValid(
     s, "next base <= MAX_GROWTH", nextBase <= MAX_GROWTH, assumptions=[loopContinues]
 )
 
-# After the loop: `uint256(index).mulDiv(growth, RAY).toUint120()`
+# The growth factor fits in uint120. The index update `uint256(index).mulDiv(growth, RAY).toUint120()`
+# is a checked cast and reverts if the index exceeds uint120.
 proveValid(
     s,
     "returned growth fits in uint120",

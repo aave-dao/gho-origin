@@ -8,11 +8,11 @@ sGHO is an [ERC-4626](https://eips.ethereum.org/EIPS/eip-4626) vault over GHO. I
 
 - The index compounds every second at `targetRate`, an annual rate in basis points capped at `MAX_SAFE_RATE`: `index * (1 + targetRate / year) ^ elapsed` from the last checkpoint, rounding down at every step.
 - Growth over a period depends only on its length and the rate, not on how often users interact.
-- The index is checkpointed only when the rate changes. `yieldIndex()` and `lastUpdate()` return that checkpoint, while `convertToAssets` returns the live value.
+- The index is checkpointed only when the rate changes. `yieldIndex()` and `lastUpdate()` return that checkpoint, while `convertToAssets` returns the current value.
 
 ## Supply cap
 
-`supplyCap` is in whole GHO units (no decimals), stored as `uint40`. `maxDeposit` and `maxMint` stop at the cap.
+`supplyCap` is in whole assets (not scaled by decimals), stored as `uint40`. `maxDeposit` and `maxMint` stop at the cap.
 
 ## Roles
 

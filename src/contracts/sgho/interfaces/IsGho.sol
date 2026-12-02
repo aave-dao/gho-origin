@@ -7,7 +7,7 @@ pragma solidity ^0.8.19;
  */
 interface IsGho {
   /**
-   * @notice Thrown if the target rate is set to a value greater than the max rate.
+   * @notice Thrown when the target rate is set to a value greater than the max rate.
    */
   error MaxRateExceeded();
 
@@ -17,25 +17,25 @@ interface IsGho {
   error ZeroAddressNotAllowed();
 
   /**
-   * @notice Thrown if the yield accrued since the last checkpoint exceeds the supported range.
+   * @notice Thrown when the yield accrued since the last checkpoint exceeds the supported range.
    */
   error YieldIndexOverflow();
 
   /**
-   * @dev Emitted when the target rate is updated.
+   * @notice Emitted when the target rate is updated.
    * @param newRate The new target rate.
    */
   event TargetRateUpdated(uint256 newRate);
 
   /**
-   * @dev Emitted when the timestamp and yield index are updated.
+   * @notice Emitted when the timestamp and yield index are updated.
    * @param timestamp The timestamp of the update.
    * @param currentRate The current yield index.
    */
   event ExchangeRateUpdated(uint256 timestamp, uint256 currentRate);
 
   /**
-   * @dev Emitted when the supply cap is updated.
+   * @notice Emitted when the supply cap is updated.
    * @param newSupplyCap The new supply cap.
    */
   event SupplyCapUpdated(uint256 newSupplyCap);
@@ -54,12 +54,11 @@ interface IsGho {
 
   /**
    * @notice Deposits GHO into the vault using permit and mints sGHO shares to the receiver.
-   * @dev This function allows users to deposit GHO without requiring a separate approve transaction.
-   * The permit is used to approve the vault to spend the user's GHO tokens.
+   * @dev A failed permit call is ignored.
    * @param assets The amount of GHO to deposit.
    * @param receiver The address that will receive the sGHO shares.
-   * @param deadline Maximum timestamp at which intent can be executed/signature is valid (must be in the future)
-   * @param sig A `secp256k1` signature params from `msgSender()`.
+   * @param deadline The timestamp until which the signature is valid.
+   * @param sig The signature of the caller.
    * @return The amount of sGHO shares minted.
    */
   function depositWithPermit(
@@ -70,59 +69,58 @@ interface IsGho {
   ) external returns (uint256);
 
   /**
-   * @notice Pauses the contract, can be called by `PAUSE_GUARDIAN_ROLE`.
-   * Emits a {Paused} event.
+   * @notice Pauses the contract.
+   * @dev Only callable by `PAUSE_GUARDIAN_ROLE`.
    */
   function pause() external;
 
   /**
-   * @notice Unpauses the contract, can be called by `PAUSE_GUARDIAN_ROLE`.
-   * Emits a {Unpaused} event.
+   * @notice Unpauses the contract.
+   * @dev Only callable by `PAUSE_GUARDIAN_ROLE`.
    */
   function unpause() external;
 
   /**
    * @notice Sets the target rate for yield generation.
-   * @dev This function can only be called by an address with the YIELD_MANAGER role.
-   * The new rate must not exceed `MAX_SAFE_RATE` (5000 basis points).
-   * @param newRate The new annual rate in basis points, compounded every second
-   * (e.g., 1000 for 10%).
+   * @dev Only callable by `YIELD_MANAGER_ROLE`.
+   * @dev Reverts if the new rate exceeds `MAX_SAFE_RATE`.
+   * @param newRate The new annual rate in basis points, compounded every second.
    */
   function setTargetRate(uint16 newRate) external;
 
   /**
    * @notice Sets the supply cap for the vault.
-   * @dev This function can only be called by an address with the YIELD_MANAGER role.
-   * @dev Supply cap is in whole GHO units (no decimals).
+   * @dev Only callable by `YIELD_MANAGER_ROLE`.
+   * @dev Supply cap is in whole assets (not scaled by decimals).
    * @param newSupplyCap The new supply cap.
    */
   function setSupplyCap(uint256 newSupplyCap) external;
 
   /**
    * @notice Returns the maximum safe rate for the vault.
-   * @dev Maximum annual rate in basis points, compounded every second (50%)
+   * @dev Maximum annual rate in basis points, compounded every second.
    * @return The maximum safe rate.
    */
   function MAX_SAFE_RATE() external view returns (uint16);
 
   /**
-   * @notice Returns the role identifier for the Pause Guardian.
-   * @dev This role has permissions to pause/unpause sGho.
-   * @return The keccak256 hash of "PAUSE_GUARDIAN_ROLE".
+   * @notice Returns the identifier of the Pause Guardian role.
+   * @dev This role can pause and unpause the contract.
+   * @return The role identifier.
    */
   function PAUSE_GUARDIAN_ROLE() external view returns (bytes32);
 
   /**
-   * @notice Returns the role identifier for the Token Rescuer.
-   * @dev This role has permissions to rescue tokens held on the contract.
-   * @return The keccak256 hash of "TOKEN_RESCUER_ROLE".
+   * @notice Returns the identifier of the Token Rescuer role.
+   * @dev This role can rescue tokens held by the contract.
+   * @return The role identifier.
    */
   function TOKEN_RESCUER_ROLE() external view returns (bytes32);
 
   /**
-   * @notice Returns the role identifier for the Yield Manager.
-   * @dev This role has permissions to update the target rate.
-   * @return The keccak256 hash of "YIELD_MANAGER_ROLE".
+   * @notice Returns the identifier of the Yield Manager role.
+   * @dev This role can update the target rate and the supply cap.
+   * @return The role identifier.
    */
   function YIELD_MANAGER_ROLE() external view returns (bytes32);
 
@@ -140,23 +138,22 @@ interface IsGho {
 
   /**
    * @notice Returns the total supply cap of the vault.
-   * @dev Supply cap is in whole GHO units (no decimals).
+   * @dev Supply cap is in whole assets (not scaled by decimals).
    * @return The total supply cap.
    */
   function supplyCap() external view returns (uint256);
 
   /**
    * @notice Returns the current target rate for yield generation.
-   * @dev Annual rate in basis points (1% = 100), compounded every second.
+   * @dev Annual rate in basis points, compounded every second.
    * @return The target rate in basis points.
    */
   function targetRate() external view returns (uint16);
 
   /**
    * @notice Returns the yield index at the last checkpoint.
-   * @dev Excludes yield accrued since the checkpoint; `convertToAssets(RAY)` gives the live index.
-   * Index scale is in RAY.
-   * @return The yield index at the last checkpoint.
+   * @dev Use `convertToAssets(RAY)` to calculate the current index, including yield accrued since the last checkpoint.
+   * @return The yield index at the last checkpoint, expressed in RAY.
    */
   function yieldIndex() external view returns (uint256);
 }

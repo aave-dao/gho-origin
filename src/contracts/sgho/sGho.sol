@@ -7,9 +7,6 @@ import {IERC20Metadata} from 'openzeppelin-contracts/contracts/token/ERC20/exten
 import {IERC4626} from 'openzeppelin-contracts/contracts/interfaces/IERC4626.sol';
 import {Math} from 'openzeppelin-contracts/contracts/utils/math/Math.sol';
 import {SafeCast} from 'openzeppelin-contracts/contracts/utils/math/SafeCast.sol';
-import {WadRayMath} from 'aave-v3-origin/contracts/protocol/libraries/math/WadRayMath.sol';
-import {PercentageMath} from 'aave-v3-origin/contracts/protocol/libraries/math/PercentageMath.sol';
-import {MathUtils} from 'aave-v3-origin/contracts/protocol/libraries/math/MathUtils.sol';
 import {Initializable} from 'openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol';
 import {ERC4626Upgradeable} from 'openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC4626Upgradeable.sol';
 import {ERC20PermitUpgradeable} from 'openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC20PermitUpgradeable.sol';
@@ -18,14 +15,15 @@ import {ERC20Upgradeable} from 'openzeppelin-contracts-upgradeable/contracts/tok
 import {PausableUpgradeable} from 'openzeppelin-contracts-upgradeable/contracts/utils/PausableUpgradeable.sol';
 import {RescuableACL} from 'solidity-utils/contracts/utils/RescuableACL.sol';
 import {RescuableBase, IRescuableBase} from 'solidity-utils/contracts/utils/RescuableBase.sol';
+import {WadRayMath} from 'aave-v3-origin/contracts/protocol/libraries/math/WadRayMath.sol';
+import {PercentageMath} from 'aave-v3-origin/contracts/protocol/libraries/math/PercentageMath.sol';
+import {MathUtils} from 'aave-v3-origin/contracts/protocol/libraries/math/MathUtils.sol';
 import {IsGho} from 'src/contracts/sgho/interfaces/IsGho.sol';
 
 /**
  * @title sGHO Token
- * @author kpk, TokenLogic & Aave Labs
+ * @author TokenLogic & Aave Labs
  * @notice sGHO is an ERC4626 vault that allows users to deposit GHO and earn yield.
- * @dev This contract implements the ERC4626 standard for tokenized vaults, where the underlying asset is GHO.
- * It also includes functionalities for yield generation based on a target rate, and administrative roles for managing the contract.
  */
 abstract contract sGho is
   Initializable,
@@ -39,13 +37,16 @@ abstract contract sGho is
   using Math for uint256;
   using SafeCast for uint256;
 
+  /// @dev yieldIndex The yield index at the last checkpoint, expressed in RAY.
+  /// @dev lastUpdate The timestamp of the last checkpoint.
+  /// @dev targetRate The annual rate, compounded every second, expressed in basis points.
+  /// @dev supplyCap The maximum total assets allowed in the vault, expressed in whole assets (not scaled by decimals).
   /// @custom:storage-location erc7201:gho.storage.sGHO
   struct sGhoStorage {
-    // Storage variables - Optimally packed into a single slot
-    uint120 yieldIndex; // 15 bytes - current yield index for share/asset conversion
-    uint40 lastUpdate; // 5 bytes - timestamp of the last yield index checkpoint
-    uint16 targetRate; // 2 bytes - annual rate in basis points, compounded every second
-    uint40 supplyCap; // 5 bytes - maximum total assets allowed in the vault, in whole GHO units
+    uint120 yieldIndex;
+    uint40 lastUpdate;
+    uint16 targetRate;
+    uint40 supplyCap;
   }
 
   // keccak256(abi.encode(uint256(keccak256("gho.storage.sGho")) - 1)) & ~bytes32(uint256(0xff))
@@ -61,8 +62,8 @@ abstract contract sGho is
   /// @inheritdoc IsGho
   uint16 public constant MAX_SAFE_RATE = 50_00;
 
-  /// @dev Cap on `rate * elapsed / year` since the last checkpoint. Growth is at most `e` to this
-  /// power, so the unchecked compounding cannot overflow.
+  /// @dev Maximum value of `rate * elapsed / year` since the last checkpoint.
+  /// @dev Bounds the growth factor by `e ^ MAX_ACCRUAL_EXPONENT`, so the unchecked compounding cannot overflow.
   uint256 internal constant MAX_ACCRUAL_EXPONENT = 21;
 
   /// @inheritdoc IsGho
@@ -77,7 +78,7 @@ abstract contract sGho is
   /**
    * @dev Initializes the vault state. Must be called within an initializer or reinitializer.
    * @param gho Address of the underlying GHO token.
-   * @param initialSupplyCap The supply cap for the vault, in whole GHO units.
+   * @param initialSupplyCap The supply cap for the vault, in whole assets.
    * @param owner The address that will be granted the DEFAULT_ADMIN_ROLE.
    */
   function __sGho_init(
@@ -225,7 +226,7 @@ abstract contract sGho is
   }
 
   /**
-   * @notice Returns the total supply of vault tokens, converted to assets, rounded down
+   * @notice Returns the total supply converted to assets, rounded down.
    */
   function totalAssets() public view override returns (uint256) {
     return _convertToAssets(totalSupply(), Math.Rounding.Floor);
@@ -257,11 +258,7 @@ abstract contract sGho is
   }
 
   /**
-   * @notice Converts a GHO asset amount to a sGHO share amount based on the current yield index.
-   * @dev Overrides the standard ERC4626 implementation to use the custom yield-based conversion.
-   * @param assets The amount of GHO assets.
-   * @param rounding The rounding direction to use.
-   * @return The corresponding amount of sGHO shares.
+   * @dev Override `ERC4626._convertToShares` to convert at the current yield index.
    */
   function _convertToShares(
     uint256 assets,
@@ -273,11 +270,7 @@ abstract contract sGho is
   }
 
   /**
-   * @notice Converts a sGHO share amount to a GHO asset amount based on the current yield index.
-   * @dev Overrides the standard ERC4626 implementation to use the custom yield-based conversion.
-   * @param shares The amount of sGHO shares.
-   * @param rounding The rounding direction to use.
-   * @return The corresponding amount of GHO assets.
+   * @dev Override `ERC4626._convertToAssets` to convert at the current yield index.
    */
   function _convertToAssets(
     uint256 shares,
@@ -306,13 +299,11 @@ abstract contract sGho is
 
   /**
    * @notice Compounds `rate / year` every second since `lastUpdateTimestamp`.
-   * @dev Computes `(RAY + rate / year) ^ elapsed` in ray by binary exponentiation, rounding every
-   * product down. Reverts with `YieldIndexOverflow` if `rate * elapsed / year` exceeds
-   * `MAX_ACCRUAL_EXPONENT`, which bounds every product below `2^256` (see
-   * `tests/misc/z3/sgho_compound_per_second.py`).
-   * @param rate The annual rate, in ray.
+   * @dev Computes `(RAY + rate / year) ^ elapsed` in RAY by binary exponentiation, rounding every product down.
+   * @dev It reverts if `rate * elapsed / year` exceeds `MAX_ACCRUAL_EXPONENT`, which bounds every product below `2^256`.
+   * @param rate The annual rate, in RAY.
    * @param lastUpdateTimestamp The timestamp to accrue from.
-   * @return result The growth factor since `lastUpdateTimestamp`, in ray.
+   * @return result The growth factor since `lastUpdateTimestamp`, in RAY.
    */
   function _calculateCompoundedInterest(
     uint256 rate,
@@ -339,7 +330,7 @@ abstract contract sGho is
 
   /**
    * @notice Checkpoints the yield index at the current timestamp.
-   * @dev Only called on rate changes; regular operations never write the index.
+   * @dev Only called when the target rate changes.
    */
   function _updateYieldIndex() internal {
     sGhoStorage storage $ = _getSGhoStorage();

@@ -5,7 +5,7 @@ import {sGho} from 'src/contracts/sgho/sGho.sol';
 
 /**
  * @title sGhoInstance
- * @author kpk, TokenLogic & Aave Labs
+ * @author TokenLogic & Aave Labs
  * @notice Deployable implementation of the sGHO vault.
  */
 contract sGhoInstance is sGho {
@@ -19,7 +19,7 @@ contract sGhoInstance is sGho {
   /**
    * @notice Initializes the sGHO vault.
    * @param gho Address of the underlying GHO token.
-   * @param initialSupplyCap The supply cap for the vault, in whole GHO units.
+   * @param initialSupplyCap The supply cap for the vault, in whole assets.
    * @param owner The address that will be granted the DEFAULT_ADMIN_ROLE.
    */
   function initialize(

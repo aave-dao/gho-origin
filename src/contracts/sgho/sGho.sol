@@ -7,9 +7,6 @@ import {IERC20Metadata} from 'openzeppelin-contracts/contracts/token/ERC20/exten
 import {IERC4626} from 'openzeppelin-contracts/contracts/interfaces/IERC4626.sol';
 import {Math} from 'openzeppelin-contracts/contracts/utils/math/Math.sol';
 import {SafeCast} from 'openzeppelin-contracts/contracts/utils/math/SafeCast.sol';
-import {WadRayMath} from 'aave-v3-origin/contracts/protocol/libraries/math/WadRayMath.sol';
-import {PercentageMath} from 'aave-v3-origin/contracts/protocol/libraries/math/PercentageMath.sol';
-import {MathUtils} from 'aave-v3-origin/contracts/protocol/libraries/math/MathUtils.sol';
 import {Initializable} from 'openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol';
 import {ERC4626Upgradeable} from 'openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC4626Upgradeable.sol';
 import {ERC20PermitUpgradeable} from 'openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC20PermitUpgradeable.sol';
@@ -18,14 +15,15 @@ import {ERC20Upgradeable} from 'openzeppelin-contracts-upgradeable/contracts/tok
 import {PausableUpgradeable} from 'openzeppelin-contracts-upgradeable/contracts/utils/PausableUpgradeable.sol';
 import {RescuableACL} from 'solidity-utils/contracts/utils/RescuableACL.sol';
 import {RescuableBase, IRescuableBase} from 'solidity-utils/contracts/utils/RescuableBase.sol';
+import {WadRayMath} from 'aave-v3-origin/contracts/protocol/libraries/math/WadRayMath.sol';
+import {PercentageMath} from 'aave-v3-origin/contracts/protocol/libraries/math/PercentageMath.sol';
+import {MathUtils} from 'aave-v3-origin/contracts/protocol/libraries/math/MathUtils.sol';
 import {IsGho} from 'src/contracts/sgho/interfaces/IsGho.sol';
 
 /**
  * @title sGHO Token
- * @author kpk, TokenLogic & Aave Labs
+ * @author TokenLogic & Aave Labs
  * @notice sGHO is an ERC4626 vault that allows users to deposit GHO and earn yield.
- * @dev This contract implements the ERC4626 standard for tokenized vaults, where the underlying asset is GHO.
- * It also includes functionalities for yield generation based on a target rate, and administrative roles for managing the contract.
  */
 abstract contract sGho is
   Initializable,
@@ -39,15 +37,21 @@ abstract contract sGho is
   using Math for uint256;
   using SafeCast for uint256;
 
+  /// @dev yieldIndex The yield index at the last checkpoint, expressed in RAY.
+  /// @dev lastUpdate The timestamp of the last checkpoint.
+  /// @dev targetRate The annual rate, compounded every second, expressed in basis points.
+  /// @dev supplyCap The maximum total assets allowed in the vault, expressed in whole assets (not scaled by decimals).
+  /// @dev pendingRateEffectiveAt The timestamp at which the scheduled update takes effect, zero if there is none.
+  /// @dev pendingTargetRate The scheduled target rate, expressed in basis points.
+  /// @dev All fields except `pendingTargetRate` share the first slot.
   /// @custom:storage-location erc7201:gho.storage.sGHO
   struct sGhoStorage {
-    // Storage variables - Optimally packed so the hot path only touches the first slot
-    uint120 yieldIndex; // 15 bytes - current yield index for share/asset conversion
-    uint40 lastUpdate; // 5 bytes - timestamp of the last yield index checkpoint
-    uint16 targetRate; // 2 bytes - annual rate in basis points, compounded every second
-    uint40 supplyCap; // 5 bytes - maximum total assets allowed in the vault, in whole GHO units
-    uint40 pendingRateEffectiveAt; // 5 bytes - timestamp of the scheduled rate change (0 = none)
-    uint16 pendingTargetRate; // 2 bytes (second slot) - scheduled target rate in basis points
+    uint120 yieldIndex;
+    uint40 lastUpdate;
+    uint16 targetRate;
+    uint40 supplyCap;
+    uint40 pendingRateEffectiveAt;
+    uint16 pendingTargetRate;
   }
 
   // keccak256(abi.encode(uint256(keccak256("gho.storage.sGho")) - 1)) & ~bytes32(uint256(0xff))
@@ -63,8 +67,8 @@ abstract contract sGho is
   /// @inheritdoc IsGho
   uint16 public constant MAX_SAFE_RATE = 50_00;
 
-  /// @dev Cap on `rate * elapsed / year` since the last checkpoint. Growth is at most `e` to this
-  /// power, so the unchecked compounding cannot overflow.
+  /// @dev Maximum value of `rate * elapsed / year` since the last checkpoint.
+  /// @dev Bounds the growth factor by `e ^ MAX_ACCRUAL_EXPONENT`, so the unchecked compounding cannot overflow.
   uint256 internal constant MAX_ACCRUAL_EXPONENT = 21;
 
   /// @inheritdoc IsGho
@@ -78,14 +82,13 @@ abstract contract sGho is
 
   /**
    * @dev Initializes the vault state. Must be called within an initializer or reinitializer.
-   * @dev The checkpoint is an input so a new chain can start in sync from a live deployment's
-   * checkpoint. A genesis deployment passes (RAY, block.timestamp, 0).
+   * @dev Reverts if the initial yield index is below RAY or the initial checkpoint timestamp is in the future.
    * @param gho Address of the underlying GHO token.
-   * @param initialSupplyCap The supply cap for the vault, in whole GHO units.
-   * @param owner The address that will be granted the DEFAULT_ADMIN_ROLE.
-   * @param initialYieldIndex The initial yield index (RAY scale, at least RAY).
-   * @param initialLastUpdate The initial checkpoint timestamp (must not be in the future).
-   * @param initialTargetRate The initial target rate in basis points.
+   * @param initialSupplyCap The supply cap for the vault, in whole assets.
+   * @param owner The address granted `DEFAULT_ADMIN_ROLE` and `PAUSE_GUARDIAN_ROLE`.
+   * @param initialYieldIndex The initial yield index, expressed in RAY.
+   * @param initialLastUpdate The initial checkpoint timestamp.
+   * @param initialTargetRate The initial target rate, in basis points.
    */
   function __sGho_init(
     address gho,
@@ -274,7 +277,7 @@ abstract contract sGho is
   }
 
   /**
-   * @notice Returns the total supply of vault tokens, converted to assets, rounded down
+   * @notice Returns the total supply converted to assets, rounded down.
    */
   function totalAssets() public view override returns (uint256) {
     return _convertToAssets(totalSupply(), Math.Rounding.Floor);
@@ -299,7 +302,7 @@ abstract contract sGho is
 
   /**
    * @dev Override `ERC4626._deposit`
-   * @dev Persists a due scheduled rate change. Transfers do not, to avoid an extra storage read.
+   * @dev Applies a scheduled update that is already effective.
    */
   function _deposit(
     address caller,
@@ -313,7 +316,7 @@ abstract contract sGho is
 
   /**
    * @dev Override `ERC4626._withdraw`
-   * @dev Persists a due scheduled rate change, see `_deposit`.
+   * @dev Applies a scheduled update that is already effective.
    */
   function _withdraw(
     address caller,
@@ -333,8 +336,7 @@ abstract contract sGho is
   }
 
   /**
-   * @notice Persists a scheduled rate change once it is due, checkpointing the yield index at its
-   * effective timestamp.
+   * @dev Applies the scheduled update if it is effective, checkpointing the yield index at its effective timestamp.
    */
   function _applyPendingTargetRate() internal {
     (uint120 index, uint40 timestamp, uint16 rate, bool pendingDue) = _getCheckpoint();
@@ -345,10 +347,10 @@ abstract contract sGho is
   }
 
   /**
-   * @notice Validates and overwrites the yield index checkpoint, discarding any scheduled rate change.
-   * @param newYieldIndex The new yield index (RAY scale, at least RAY).
-   * @param newLastUpdate The new checkpoint timestamp (must not be in the future).
-   * @param newTargetRate The new target rate in basis points.
+   * @dev Validates and writes the initial checkpoint.
+   * @param newYieldIndex The initial yield index, expressed in RAY.
+   * @param newLastUpdate The initial checkpoint timestamp.
+   * @param newTargetRate The initial target rate, in basis points.
    */
   function _syncYieldIndex(
     uint120 newYieldIndex,
@@ -370,10 +372,10 @@ abstract contract sGho is
   }
 
   /**
-   * @notice Persists the yield index checkpoint, discarding any scheduled rate change.
-   * @param index The yield index at the checkpoint.
+   * @dev Writes the checkpoint and clears the scheduled update.
+   * @param index The yield index at the checkpoint, expressed in RAY.
    * @param timestamp The checkpoint timestamp.
-   * @param rate The target rate in force from the checkpoint.
+   * @param rate The target rate, in basis points.
    */
   function _setCheckpoint(uint120 index, uint40 timestamp, uint16 rate) internal {
     sGhoStorage storage $ = _getSGhoStorage();
@@ -394,11 +396,7 @@ abstract contract sGho is
   }
 
   /**
-   * @notice Converts a GHO asset amount to a sGHO share amount based on the current yield index.
-   * @dev Overrides the standard ERC4626 implementation to use the custom yield-based conversion.
-   * @param assets The amount of GHO assets.
-   * @param rounding The rounding direction to use.
-   * @return The corresponding amount of sGHO shares.
+   * @dev Override `ERC4626._convertToShares` to convert at the current yield index.
    */
   function _convertToShares(
     uint256 assets,
@@ -410,11 +408,7 @@ abstract contract sGho is
   }
 
   /**
-   * @notice Converts a sGHO share amount to a GHO asset amount based on the current yield index.
-   * @dev Overrides the standard ERC4626 implementation to use the custom yield-based conversion.
-   * @param shares The amount of sGHO shares.
-   * @param rounding The rounding direction to use.
-   * @return The corresponding amount of GHO assets.
+   * @dev Override `ERC4626._convertToAssets` to convert at the current yield index.
    */
   function _convertToAssets(
     uint256 shares,
@@ -425,13 +419,11 @@ abstract contract sGho is
   }
 
   /**
-   * @notice Resolves the checkpoint, folding in a scheduled rate change once it is due.
-   * @dev A due change is checkpointed at its `effectiveAt`, so the result does not depend on when
-   * it is persisted.
-   * @return index The yield index at the checkpoint.
+   * @dev Returns the checkpoint, accounting for a scheduled update that is effective but not yet applied.
+   * @return index The yield index at the checkpoint, expressed in RAY.
    * @return timestamp The checkpoint timestamp.
-   * @return rate The target rate in force since the checkpoint.
-   * @return pendingDue Whether a due scheduled rate change was folded in (not yet persisted).
+   * @return rate The target rate, in basis points.
+   * @return pendingDue True if a scheduled update is accounted for.
    */
   function _getCheckpoint() internal view returns (uint120, uint40, uint16, bool) {
     sGhoStorage storage $ = _getSGhoStorage();
@@ -449,8 +441,8 @@ abstract contract sGho is
   }
 
   /**
-   * @notice Calculates the current yield index, accruing yield since the last checkpoint.
-   * @return The current yield index.
+   * @dev Calculates the current yield index, including yield accrued since the last checkpoint.
+   * @return The current yield index, expressed in RAY.
    */
   function _getCurrentYieldIndex() internal view returns (uint120) {
     (uint120 index, uint40 timestamp, uint16 rate, ) = _getCheckpoint();
@@ -464,14 +456,12 @@ abstract contract sGho is
   }
 
   /**
-   * @notice Accrues a yield index over a period at a fixed rate.
-   * @dev Computes `index * (1 + rate / year) ^ (toTimestamp - fromTimestamp)`, compounded every
-   * second, see `_calculateCompoundedInterest`.
-   * @param index The yield index at the start of the period.
-   * @param rate The annual rate in basis points, compounded every second.
-   * @param fromTimestamp The start of the period.
-   * @param toTimestamp The end of the period.
-   * @return The yield index at the end of the period.
+   * @dev Calculates `index * (1 + rate / year) ^ (toTimestamp - fromTimestamp)`.
+   * @param index The yield index at `fromTimestamp`, expressed in RAY.
+   * @param rate The annual rate, in basis points.
+   * @param fromTimestamp The timestamp to accrue from.
+   * @param toTimestamp The timestamp to accrue to.
+   * @return The yield index at `toTimestamp`, expressed in RAY.
    */
   function _accrueYieldIndex(
     uint120 index,
@@ -491,14 +481,12 @@ abstract contract sGho is
 
   /**
    * @notice Compounds `rate / year` every second from `lastUpdateTimestamp` to `currentTimestamp`.
-   * @dev Computes `(RAY + rate / year) ^ elapsed` in ray by binary exponentiation, rounding every
-   * product down. Reverts with `YieldIndexOverflow` if `rate * elapsed / year` exceeds
-   * `MAX_ACCRUAL_EXPONENT`, which bounds every product below `2^256` (see
-   * `tests/misc/z3/sgho_compound_per_second.py`).
-   * @param rate The annual rate, in ray.
+   * @dev Computes `(RAY + rate / year) ^ elapsed` in RAY by binary exponentiation, rounding every product down.
+   * @dev It reverts if `rate * elapsed / year` exceeds `MAX_ACCRUAL_EXPONENT`, which bounds every product below `2^256`.
+   * @param rate The annual rate, in RAY.
    * @param lastUpdateTimestamp The timestamp to accrue from.
    * @param currentTimestamp The timestamp to accrue to.
-   * @return result The growth factor between the two timestamps, in ray.
+   * @return result The growth factor between the two timestamps, in RAY.
    */
   function _calculateCompoundedInterest(
     uint256 rate,

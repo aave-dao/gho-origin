@@ -6,7 +6,7 @@ import {sGho} from 'src/contracts/sgho/sGho.sol';
 
 /**
  * @title sGhoInstanceStoragePatch
- * @author kpk, TokenLogic & Aave Labs
+ * @author TokenLogic & Aave Labs
  * @notice One-off implementation that migrates the live Ethereum mainnet sGHO to the repacked
  * single-slot storage layout.
  * @dev The proxy is upgraded to this patch (atomically with `initialize`) and then to `sGhoInstance`,
@@ -27,9 +27,9 @@ contract sGhoInstanceStoragePatch is sGho {
 
   /**
    * @notice Rewrites the namespaced storage from the previous two-slot layout into the repacked slot.
-   * @dev Must run atomically with the implementation swap. Reads the raw slots of the previous layout,
-   * converts `supplyCap` to whole GHO units and zeroes the orphaned second slot. Reverts unless the
-   * yield index was checkpointed in the same block, so no accrual under the previous model is lost.
+   * @dev Must run atomically with the implementation swap.
+   * @dev Converts `supplyCap` to whole assets and zeroes the second slot of the previous layout.
+   * @dev Reverts with `YieldIndexNotCheckpointed` if the yield index was not checkpointed in the same block.
    *
    * Previous layout:
    *   slot 0: yieldIndex(uint176) | lastUpdate(uint64) << 176 | targetRate(uint16) << 240

@@ -43,7 +43,6 @@ abstract contract sGho is
   /// @dev supplyCap The maximum total assets allowed in the vault, expressed in whole assets (not scaled by decimals).
   /// @dev pendingRateEffectiveAt The timestamp at which the scheduled update takes effect, zero if there is none.
   /// @dev pendingTargetRate The scheduled target rate, expressed in basis points.
-  /// @dev All fields except `pendingTargetRate` share the first slot.
   /// @custom:storage-location erc7201:gho.storage.sGHO
   struct sGhoStorage {
     uint120 yieldIndex;
@@ -51,6 +50,7 @@ abstract contract sGho is
     uint16 targetRate;
     uint40 supplyCap;
     uint40 pendingRateEffectiveAt;
+    //
     uint16 pendingTargetRate;
   }
 

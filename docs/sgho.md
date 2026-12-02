@@ -30,7 +30,7 @@ sGHO can run on several chains with an identical yield index, as long as every c
 | :--------------------------- | :--------------------------------------------------------------------------------- |
 | `YieldInitialized`           | The vault is initialized, with its starting yield index, target rate and timestamp |
 | `TargetRateScheduled`        | `setTargetRate` is called, including with `effectiveAt == now`                     |
-| `YieldIndexUpdated`          | The yield index is written to storage, which only happens when the rate changes    |
+| `YieldIndexUpdated`          | The yield index is written to storage, when a target rate update is applied        |
 | `TargetRateUpdated`          | A rate starts to apply. It always follows a `TargetRateScheduled`                  |
 | `PendingTargetRateCancelled` | A scheduled update is cancelled or replaced by a new one                           |
 

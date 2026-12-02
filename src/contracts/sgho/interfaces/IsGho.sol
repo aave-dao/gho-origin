@@ -20,6 +20,7 @@ interface IsGho {
 
   /**
    * @notice Emitted when a target rate update is set or scheduled.
+   * @dev At initialization, `effectiveAt` is the initial checkpoint timestamp.
    * @param newRate The new target rate.
    * @param effectiveAt The timestamp at which the new rate takes effect.
    */
@@ -31,14 +32,6 @@ interface IsGho {
    * @param currentRate The yield index at the checkpoint, expressed in RAY.
    */
   event ExchangeRateUpdated(uint256 timestamp, uint256 currentRate);
-
-  /**
-   * @notice Emitted when the initial checkpoint is set.
-   * @param newYieldIndex The initial yield index.
-   * @param newLastUpdate The initial checkpoint timestamp.
-   * @param newTargetRate The initial target rate.
-   */
-  event YieldIndexSynced(uint256 newYieldIndex, uint256 newLastUpdate, uint256 newTargetRate);
 
   /**
    * @notice Emitted when a scheduled target rate update is cancelled.
@@ -76,7 +69,7 @@ interface IsGho {
   /**
    * @notice Thrown when the initial checkpoint timestamp is in the future.
    */
-  error SyncTimestampInFuture();
+  error LastUpdateInFuture();
 
   /**
    * @notice Thrown when the initial yield index is below RAY.

@@ -108,8 +108,20 @@ abstract contract sGho is
     _grantRole(DEFAULT_ADMIN_ROLE, owner);
     _grantRole(PAUSE_GUARDIAN_ROLE, owner);
 
+    if (initialTargetRate > MAX_SAFE_RATE) {
+      revert MaxRateExceeded();
+    }
+    if (initialLastUpdate > block.timestamp) {
+      revert LastUpdateInFuture();
+    }
+    if (initialYieldIndex < WadRayMath.RAY) {
+      revert YieldIndexTooLow();
+    }
+
     _getSGhoStorage().supplyCap = initialSupplyCap;
-    _syncYieldIndex(initialYieldIndex, initialLastUpdate, initialTargetRate);
+    _setCheckpoint(initialYieldIndex, initialLastUpdate, initialTargetRate);
+    emit TargetRateUpdated(initialTargetRate, initialLastUpdate);
+    emit ExchangeRateUpdated(initialLastUpdate, initialYieldIndex);
   }
 
   /// @inheritdoc IsGho
@@ -344,31 +356,6 @@ abstract contract sGho is
 
     _setCheckpoint(index, timestamp, rate);
     emit ExchangeRateUpdated(timestamp, index);
-  }
-
-  /**
-   * @dev Validates and writes the initial checkpoint.
-   * @param newYieldIndex The initial yield index, expressed in RAY.
-   * @param newLastUpdate The initial checkpoint timestamp.
-   * @param newTargetRate The initial target rate, in basis points.
-   */
-  function _syncYieldIndex(
-    uint120 newYieldIndex,
-    uint40 newLastUpdate,
-    uint16 newTargetRate
-  ) internal {
-    if (newTargetRate > MAX_SAFE_RATE) {
-      revert MaxRateExceeded();
-    }
-    if (newLastUpdate > block.timestamp) {
-      revert SyncTimestampInFuture();
-    }
-    if (newYieldIndex < WadRayMath.RAY) {
-      revert YieldIndexTooLow();
-    }
-
-    _setCheckpoint(newYieldIndex, newLastUpdate, newTargetRate);
-    emit YieldIndexSynced(newYieldIndex, newLastUpdate, newTargetRate);
   }
 
   /**

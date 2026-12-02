@@ -122,7 +122,7 @@ abstract contract sGho is
 
     _getSGhoStorage().supplyCap = initialSupplyCap;
     _setCheckpoint(initialYieldIndex, initialLastUpdate, initialTargetRate);
-    emit YieldInitialized(initialYieldIndex, initialTargetRate, initialLastUpdate);
+    emit YieldUpdated(initialYieldIndex, initialTargetRate, initialLastUpdate);
   }
 
   /// @inheritdoc IsGho
@@ -168,39 +168,25 @@ abstract contract sGho is
     _applyPendingTargetRate();
 
     sGhoStorage storage $ = _getSGhoStorage();
-    uint40 pendingEffectiveAt = $.pendingRateEffectiveAt;
-    if (pendingEffectiveAt != 0) {
-      emit PendingTargetRateCancelled($.pendingTargetRate, pendingEffectiveAt);
+    if ($.pendingRateEffectiveAt != 0) {
+      _cancelPendingTargetRate();
     }
+
+    $.pendingRateEffectiveAt = effectiveAt;
+    $.pendingTargetRate = newRate;
     emit TargetRateScheduled(newRate, effectiveAt);
 
-    if (effectiveAt == block.timestamp) {
-      // Checkpoint the index with the old rate before changing it
-      uint120 newYieldIndex = _getCurrentYieldIndex();
-      bool alreadyCheckpointed = $.lastUpdate == block.timestamp;
-      _setCheckpoint(newYieldIndex, block.timestamp.toUint40(), newRate);
-      if (!alreadyCheckpointed) {
-        emit YieldIndexUpdated(block.timestamp, newYieldIndex);
-      }
-      emit TargetRateUpdated(newRate, effectiveAt);
-    } else {
-      $.pendingRateEffectiveAt = effectiveAt;
-      $.pendingTargetRate = newRate;
-    }
+    _applyPendingTargetRate();
   }
 
   /// @inheritdoc IsGho
   function cancelPendingTargetRate() external onlyRole(YIELD_MANAGER_ROLE) {
-    sGhoStorage storage $ = _getSGhoStorage();
-    uint40 effectiveAt = $.pendingRateEffectiveAt;
+    uint40 effectiveAt = _getSGhoStorage().pendingRateEffectiveAt;
     if (effectiveAt == 0 || block.timestamp >= effectiveAt) {
       revert NoPendingTargetRate();
     }
 
-    uint16 rate = $.pendingTargetRate;
-    $.pendingRateEffectiveAt = 0;
-    $.pendingTargetRate = 0;
-    emit PendingTargetRateCancelled(rate, effectiveAt);
+    _cancelPendingTargetRate();
   }
 
   /// @inheritdoc IsGho
@@ -362,8 +348,19 @@ abstract contract sGho is
     if (!pendingDue) return;
 
     _setCheckpoint(index, timestamp, rate);
-    emit YieldIndexUpdated(timestamp, index);
-    emit TargetRateUpdated(rate, timestamp);
+    emit YieldUpdated(index, rate, timestamp);
+  }
+
+  /**
+   * @dev Clears the scheduled update.
+   */
+  function _cancelPendingTargetRate() internal {
+    sGhoStorage storage $ = _getSGhoStorage();
+    uint40 effectiveAt = $.pendingRateEffectiveAt;
+    uint16 rate = $.pendingTargetRate;
+    $.pendingRateEffectiveAt = 0;
+    $.pendingTargetRate = 0;
+    emit PendingTargetRateCancelled(rate, effectiveAt);
   }
 
   /**

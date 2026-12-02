@@ -29,6 +29,25 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
     assertEq(sgho.lastUpdate(), lastUpdateBefore, 'lastUpdate must not change on scheduling');
   }
 
+  /// @dev The scheduled update stops being pending exactly at its effective timestamp
+  function test_pendingTargetRate_atEffectiveTimestamp() external {
+    uint40 effectiveAt = (block.timestamp + 1 days).toUint40();
+    vm.prank(yManager);
+    sgho.setTargetRate(2000, effectiveAt);
+
+    vm.warp(effectiveAt - 1);
+    (uint16 pendingRate, uint40 pendingEffectiveAt) = sgho.pendingTargetRate();
+    assertEq(pendingRate, 2000, 'Pending rate before the effective timestamp');
+    assertEq(pendingEffectiveAt, effectiveAt, 'Pending timestamp before the effective timestamp');
+    assertEq(sgho.targetRate(), 1000, 'Current rate before the effective timestamp');
+
+    vm.warp(effectiveAt);
+    (pendingRate, pendingEffectiveAt) = sgho.pendingTargetRate();
+    assertEq(pendingRate, 0, 'Pending rate at the effective timestamp');
+    assertEq(pendingEffectiveAt, 0, 'Pending timestamp at the effective timestamp');
+    assertEq(sgho.targetRate(), 2000, 'Current rate at the effective timestamp');
+  }
+
   function test_schedule_event() external {
     uint40 effectiveAt = (block.timestamp + 1 days).toUint40();
     vm.expectEmit(true, true, true, true, address(sgho));
@@ -69,9 +88,7 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
     vm.expectEmit(true, true, true, true, address(sgho));
     emit IsGho.TargetRateScheduled(2000, block.timestamp);
     vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.YieldIndexUpdated(block.timestamp, expectedIndex);
-    vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.TargetRateUpdated(2000, block.timestamp);
+    emit IsGho.YieldUpdated(expectedIndex, 2000, block.timestamp);
     vm.prank(yManager);
     sgho.setTargetRate(2000, block.timestamp.toUint40());
 
@@ -210,9 +227,7 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
 
     // The first deposit or withdrawal persists it, checkpointed at its effective timestamp
     vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.YieldIndexUpdated(effectiveAt, indexAtEffective);
-    vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.TargetRateUpdated(2000, effectiveAt);
+    emit IsGho.YieldUpdated(indexAtEffective, 2000, effectiveAt);
     vm.prank(user1);
     sgho.withdraw(10 ether, user1, user1);
 
@@ -267,15 +282,11 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
 
     // The due update is checkpointed at its effective timestamp, then the new rate at `now`
     vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.YieldIndexUpdated(effectiveAt, indexAtEffective);
-    vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.TargetRateUpdated(2000, effectiveAt);
+    emit IsGho.YieldUpdated(indexAtEffective, 2000, effectiveAt);
     vm.expectEmit(true, true, true, true, address(sgho));
     emit IsGho.TargetRateScheduled(3000, block.timestamp);
     vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.YieldIndexUpdated(block.timestamp, indexNow);
-    vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.TargetRateUpdated(3000, block.timestamp);
+    emit IsGho.YieldUpdated(indexNow, 3000, block.timestamp);
     vm.prank(yManager);
     sgho.setTargetRate(3000, block.timestamp.toUint40());
 
@@ -305,9 +316,7 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
 
     // Scheduling persists the due update at its effective timestamp, without a checkpoint at `now`
     vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.YieldIndexUpdated(effectiveAt, indexAtEffective);
-    vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.TargetRateUpdated(2000, effectiveAt);
+    emit IsGho.YieldUpdated(indexAtEffective, 2000, effectiveAt);
     vm.expectEmit(true, true, true, true, address(sgho));
     emit IsGho.TargetRateScheduled(3000, nextEffectiveAt);
     vm.prank(yManager);
@@ -801,19 +810,19 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
     sgho.setTargetRate(2000, block.timestamp.toUint40());
 
     Vm.Log[] memory logs = _yieldLogs(address(sgho));
-    assertEq(logs.length, 3, 'Unexpected number of events');
+    assertEq(logs.length, 2, 'Unexpected number of events');
     _assertLog(logs[0], IsGho.TargetRateScheduled.selector, abi.encode(2000, block.timestamp));
     _assertLog(
       logs[1],
-      IsGho.YieldIndexUpdated.selector,
-      abi.encode(block.timestamp, expectedIndex)
+      IsGho.YieldUpdated.selector,
+      abi.encode(expectedIndex, 2000, block.timestamp)
     );
-    _assertLog(logs[2], IsGho.TargetRateUpdated.selector, abi.encode(2000, block.timestamp));
   }
 
-  /// @dev The yield index event is skipped when the index was already updated at this timestamp
-  function test_events_immediate_indexAlreadyUpdated() external {
+  /// @dev A second immediate update at the same timestamp emits the same events, with an unchanged index
+  function test_events_immediate_sameTimestamp() external {
     vm.warp(block.timestamp + 30 days);
+    uint256 expectedIndex = _emulateYieldIndex(sgho.yieldIndex(), 1000, 30 days);
     vm.prank(yManager);
     sgho.setTargetRate(2000, block.timestamp.toUint40());
 
@@ -824,7 +833,11 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
     Vm.Log[] memory logs = _yieldLogs(address(sgho));
     assertEq(logs.length, 2, 'Unexpected number of events');
     _assertLog(logs[0], IsGho.TargetRateScheduled.selector, abi.encode(3000, block.timestamp));
-    _assertLog(logs[1], IsGho.TargetRateUpdated.selector, abi.encode(3000, block.timestamp));
+    _assertLog(
+      logs[1],
+      IsGho.YieldUpdated.selector,
+      abi.encode(expectedIndex, 3000, block.timestamp)
+    );
   }
 
   function test_events_scheduledUpdateAppliedOnDeposit() external {
@@ -841,13 +854,12 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
     sgho.deposit(100 ether, user1);
 
     Vm.Log[] memory logs = _yieldLogs(address(sgho));
-    assertEq(logs.length, 2, 'Unexpected number of events');
+    assertEq(logs.length, 1, 'Unexpected number of events');
     _assertLog(
       logs[0],
-      IsGho.YieldIndexUpdated.selector,
-      abi.encode(effectiveAt, indexAtEffective)
+      IsGho.YieldUpdated.selector,
+      abi.encode(indexAtEffective, 2000, effectiveAt)
     );
-    _assertLog(logs[1], IsGho.TargetRateUpdated.selector, abi.encode(2000, effectiveAt));
   }
 
   function test_events_scheduledUpdateAppliedOnNextSchedule() external {
@@ -865,14 +877,13 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
     sgho.setTargetRate(3000, nextEffectiveAt);
 
     Vm.Log[] memory logs = _yieldLogs(address(sgho));
-    assertEq(logs.length, 3, 'Unexpected number of events');
+    assertEq(logs.length, 2, 'Unexpected number of events');
     _assertLog(
       logs[0],
-      IsGho.YieldIndexUpdated.selector,
-      abi.encode(effectiveAt, indexAtEffective)
+      IsGho.YieldUpdated.selector,
+      abi.encode(indexAtEffective, 2000, effectiveAt)
     );
-    _assertLog(logs[1], IsGho.TargetRateUpdated.selector, abi.encode(2000, effectiveAt));
-    _assertLog(logs[2], IsGho.TargetRateScheduled.selector, abi.encode(3000, nextEffectiveAt));
+    _assertLog(logs[1], IsGho.TargetRateScheduled.selector, abi.encode(3000, nextEffectiveAt));
   }
 
   function test_events_scheduledUpdateAppliedOnNextImmediate() external {
@@ -890,16 +901,14 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
     sgho.setTargetRate(3000, block.timestamp.toUint40());
 
     Vm.Log[] memory logs = _yieldLogs(address(sgho));
-    assertEq(logs.length, 5, 'Unexpected number of events');
+    assertEq(logs.length, 3, 'Unexpected number of events');
     _assertLog(
       logs[0],
-      IsGho.YieldIndexUpdated.selector,
-      abi.encode(effectiveAt, indexAtEffective)
+      IsGho.YieldUpdated.selector,
+      abi.encode(indexAtEffective, 2000, effectiveAt)
     );
-    _assertLog(logs[1], IsGho.TargetRateUpdated.selector, abi.encode(2000, effectiveAt));
-    _assertLog(logs[2], IsGho.TargetRateScheduled.selector, abi.encode(3000, block.timestamp));
-    _assertLog(logs[3], IsGho.YieldIndexUpdated.selector, abi.encode(block.timestamp, indexNow));
-    _assertLog(logs[4], IsGho.TargetRateUpdated.selector, abi.encode(3000, block.timestamp));
+    _assertLog(logs[1], IsGho.TargetRateScheduled.selector, abi.encode(3000, block.timestamp));
+    _assertLog(logs[2], IsGho.YieldUpdated.selector, abi.encode(indexNow, 3000, block.timestamp));
   }
 
   function test_events_overwriteWithSchedule() external {
@@ -934,11 +943,10 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
     sgho.setTargetRate(3000, block.timestamp.toUint40());
 
     Vm.Log[] memory logs = _yieldLogs(address(sgho));
-    assertEq(logs.length, 4, 'Unexpected number of events');
+    assertEq(logs.length, 3, 'Unexpected number of events');
     _assertLog(logs[0], IsGho.PendingTargetRateCancelled.selector, abi.encode(2000, effectiveAt));
     _assertLog(logs[1], IsGho.TargetRateScheduled.selector, abi.encode(3000, block.timestamp));
-    _assertLog(logs[2], IsGho.YieldIndexUpdated.selector, abi.encode(block.timestamp, indexNow));
-    _assertLog(logs[3], IsGho.TargetRateUpdated.selector, abi.encode(3000, block.timestamp));
+    _assertLog(logs[2], IsGho.YieldUpdated.selector, abi.encode(indexNow, 3000, block.timestamp));
   }
 
   function test_events_cancel() external {

@@ -165,6 +165,7 @@ abstract contract sGho is
     }
 
     _applyPendingTargetRate();
+    emit TargetRateUpdated(newRate, effectiveAt);
 
     sGhoStorage storage $ = _getSGhoStorage();
     if (effectiveAt == block.timestamp) {
@@ -179,7 +180,6 @@ abstract contract sGho is
       $.pendingRateEffectiveAt = effectiveAt;
       $.pendingTargetRate = newRate;
     }
-    emit TargetRateUpdated(newRate, effectiveAt);
   }
 
   /// @inheritdoc IsGho

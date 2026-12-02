@@ -194,6 +194,14 @@ contract TestSGhoInitialization is TestSGhoBase {
     );
   }
 
+  function test_initialize_maxSafeRate() external {
+    sGho newSgho = _deploySGho(RAY.toUint120(), block.timestamp.toUint40(), MAX_SAFE_RATE);
+
+    assertEq(newSgho.targetRate(), MAX_SAFE_RATE, 'Target rate should be the max rate');
+    assertEq(newSgho.yieldIndex(), RAY, 'Yield index mismatch');
+    assertEq(newSgho.lastUpdate(), block.timestamp, 'Last update mismatch');
+  }
+
   function test_revision() external view {
     assertEq(sGhoInstance(address(sgho)).SGHO_REVISION(), 2, 'Revision mismatch');
   }

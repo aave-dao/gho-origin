@@ -189,6 +189,38 @@ contract TestSGhoInitialization is TestSGhoBase {
     _assertInitializeReverts(address(gho), address(0));
   }
 
+  function test_revert_initialize_decimalsBelowVault() external {
+    _assertInitializeRevertsWithInvalidDecimals(17);
+  }
+
+  function test_revert_initialize_decimalsAboveVault() external {
+    _assertInitializeRevertsWithInvalidDecimals(19);
+  }
+
+  function test_revert_initialize_ghoWithoutCode() external {
+    address impl = address(new sGhoInstance());
+    vm.expectRevert(Errors.FailedCall.selector);
+    new TransparentUpgradeableProxy(
+      impl,
+      address(this),
+      abi.encodeCall(
+        sGhoInstance.initialize,
+        (makeAddr('ghoWithoutCode'), SUPPLY_CAP_UNITS, address(this))
+      )
+    );
+  }
+
+  function _assertInitializeRevertsWithInvalidDecimals(uint8 tokenDecimals) internal {
+    address token = address(new TestnetERC20('Token', 'TKN', tokenDecimals, address(this)));
+    address impl = address(new sGhoInstance());
+    vm.expectRevert(IsGho.InvalidDecimals.selector);
+    new TransparentUpgradeableProxy(
+      impl,
+      address(this),
+      abi.encodeCall(sGhoInstance.initialize, (token, SUPPLY_CAP_UNITS, address(this)))
+    );
+  }
+
   function _assertInitializeReverts(address ghoToken, address owner) internal {
     address impl = address(new sGhoInstance());
     vm.expectRevert(IsGho.ZeroAddressNotAllowed.selector);

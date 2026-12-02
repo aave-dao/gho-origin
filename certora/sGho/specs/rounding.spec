@@ -28,6 +28,8 @@ methods {
     function _.transferFrom(address, address, uint256) external => DISPATCHER(true);
     // Dispatch balance queries to the matching token's balance ledger.
     function _.balanceOf(address) external => DISPATCHER(true);
+    // A permit only sets an allowance and a nonce, never a balance. The rule already allows any starting allowance.
+    function _.permit(address, address, uint256, uint256, uint8, bytes32, bytes32) external => NONDET;
 }
 
 // Give identical starting indices, rates and timestamps the same modeled accrual result.
@@ -37,10 +39,11 @@ function vaultSurplus(env e) returns mathint {
     return to_mathint(gho.balanceOf(currentContract)) - totalAssets(e);
 }
 
-/// A successful entry or exit at the same timestamp can only preserve or improve vault funding.
+/// A successful entry or exit can only preserve or improve vault funding.
 rule userFlowPreservesFunding(method f, env e, uint256 amount, address receiver, address owner)
 filtered {
     f -> f.selector == sig:deposit(uint256,address).selector
+      || f.selector == sig:depositWithPermit(uint256,address,uint256,IsGho.SignatureParams).selector
       || f.selector == sig:mint(uint256,address).selector
       || f.selector == sig:withdraw(uint256,address,address).selector
       || f.selector == sig:redeem(uint256,address,address).selector
@@ -48,12 +51,17 @@ filtered {
     require asset() == gho;
     mathint surplusBefore = vaultSurplus(e);
 
-    if (f.selector == sig:deposit(uint256,address).selector || f.selector == sig:mint(uint256,address).selector) {
+    if (f.selector == sig:deposit(uint256,address).selector
+        || f.selector == sig:depositWithPermit(uint256,address,uint256,IsGho.SignatureParams).selector
+        || f.selector == sig:mint(uint256,address).selector) {
         require e.msg.sender != currentContract, "the vault never calls itself to fund an entry";
         if (f.selector == sig:deposit(uint256,address).selector) {
             deposit(e, amount, receiver);
-        } else {
+        } else if (f.selector == sig:mint(uint256,address).selector) {
             mint(e, amount, receiver);
+        } else {
+            uint256 deadline; IsGho.SignatureParams signature;
+            depositWithPermit(e, amount, receiver, deadline, signature);
         }
     } else {
         // The owner's balance is part of total supply, so burning those shares cannot underflow it.

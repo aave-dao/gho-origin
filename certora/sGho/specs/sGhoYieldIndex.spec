@@ -28,7 +28,7 @@ definition isUserAction(method f) returns bool =
     && f.selector != sig:initialize(address,uint40,address,uint120,uint40,uint16).selector;
 
 
-/// Check that an intervening user action leaves a later index reading unchanged when both reads succeed.
+/// A user action does not change the yield index.
 rule indexIndependentOfUserActions(method f) filtered { f -> isUserAction(f) } {
     env e1; env e2; calldataarg args;
     require e2.block.timestamp >= e1.block.timestamp, "the index is read after the action";

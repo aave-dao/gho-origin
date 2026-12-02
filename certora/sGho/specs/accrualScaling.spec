@@ -1,5 +1,4 @@
-// At a positive rate, sGHO applies the growth factor for that rate and time interval
-// to the starting index and rounds down.
+// At a positive rate, the new index is the old index times the growth factor, rounded down.
 // Accrual reverts exactly when the growth calculation fails or the rounded index does not fit in uint120.
 // A zero interest rate leaves the yield index unchanged, however much time passes.
 
@@ -25,8 +24,7 @@ function modelGrowth(uint256 rate, uint40 start, uint256 end) returns uint256 {
 
 definition RAY() returns mathint = 10 ^ 27;
 
-/// Applying any growth factor from the loop uses the correct rate and interval, rounds down once,
-/// and reverts precisely for a failing growth calculation or a result that does not fit in uint120.
+/// New index = old index × growth, rounded down. Reverts only if growth fails or the result overflows uint120.
 rule scaledIndexMatchesGrowth(uint120 index, uint16 rateBps, uint40 start, uint256 end) {
     require rateBps > 0;
     
@@ -40,6 +38,18 @@ rule scaledIndexMatchesGrowth(uint120 index, uint16 rateBps, uint40 start, uint2
 
     assert lastReverted == expectedRevert, "growth reverts and the uint120 limit must be respected";
     assert !lastReverted => actual * RAY() <= product && product < (actual + 1) * RAY(), "the checkpoint must be multiplied by growth and rounded down";
+}
+
+/// With a growth factor of at least RAY, which the z3 script proves, accrual never lowers
+/// the index and keeps a zero index at zero. invariant.spec assumes both as axioms.
+rule accrualNeverLowersIndex(uint120 index, uint16 rateBps, uint40 start, uint256 end) {
+    uint256 annualRate = assert_uint256(rateBps * RAY() / 10000);
+    require growth(annualRate, start, end) >= RAY(), "z3: the growth factor is at least RAY";
+
+    uint120 actual = accrueYieldIndex(index, rateBps, start, end);
+
+    assert actual >= index, "accrual lowered the index";
+    assert index == 0 => actual == 0, "a zero index did not stay zero";
 }
 
 /// A zero rate preserves any checkpoint independently of elapsed time or growth computation.

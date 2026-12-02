@@ -1,6 +1,5 @@
 // maxWithdraw is the lower of the owner's value (rounded down) and the vault's GHO.
 // maxRedeem is the lower of the owner's shares and the shares the vault's GHO covers. A zero price gives zero.
-// An authorized caller can withdraw or redeem up to these limits.
 
 // Use the shared model for multiplication and division with rounding.
 import "../../gsm/specs/shared/mulDiv_summaries.spec";
@@ -58,9 +57,9 @@ function checkedMulDiv(uint256 x, uint256 y, uint256 d, bool roundUp) returns ui
 // Use the vault's 27-decimal scale for the share price.
 definition RAY() returns mathint = 10 ^ 27;
 
-definition isCappedFloor(mathint quote, mathint cap, mathint numerator, mathint denominator) returns bool =
-    quote <= cap && quote * denominator <= numerator // The quote is at most the cap and at most the rounded-down quotient
-    && (quote == cap || (quote + 1) * denominator > numerator); // The quote is the cap, or one more would exceed the quotient
+// min(cap, numerator / denominator), with the division rounded down.
+definition cappedFloor(mathint cap, mathint numerator, mathint denominator) returns mathint =
+    numerator / denominator < cap ? numerator / denominator : cap;
 
 /// An open vault caps the owner's rounded-down claim at its available GHO.
 rule maxWithdrawQuotesAvailableAssets(env e, address owner) {
@@ -72,9 +71,11 @@ rule maxWithdrawQuotesAvailableAssets(env e, address owner) {
     mathint available = gho.balanceOf(currentContract);
     require position < (max_uint256 + 1) * RAY(), "the owner's claim fits in uint256 assets";
 
+    // Get Quote
     uint256 quote = maxWithdraw@withrevert(e, owner);
+
     assert !lastReverted, "maxWithdraw must return a quote";
-    assert isCappedFloor(quote, available, position, RAY()), "maxWithdraw must quote the smaller of the owner's claim and the available GHO";
+    assert quote == cappedFloor(available, position, RAY()), "maxWithdraw must quote the smaller of the owner's claim and the available GHO";
 }
 
 /// An open vault caps redemptions at the owner's shares and the shares its GHO can cover.
@@ -87,12 +88,14 @@ rule maxRedeemQuotesAvailableShares(env e, address owner) {
     uint256 ownerShares = balanceOf(owner);
     require index == 0 || backing < (max_uint256 + 1) * index,"at a positive index the available GHO converts to a uint256 share amount";
 
+    // Get Quote
     uint256 quote = maxRedeem@withrevert(e, owner);
+
     assert !lastReverted, "maxRedeem must return a quote";
     if (index == 0) {
         assert quote == 0, "a zero index must quote zero shares";
     } else {
-        assert isCappedFloor(quote, ownerShares, backing, index),"maxRedeem must quote the smaller of the owner's shares and the shares backed by GHO";
+        assert quote == cappedFloor(ownerShares, backing, index),"maxRedeem must quote the smaller of the owner's shares and the shares backed by GHO";
     }
 }
 

@@ -1,4 +1,4 @@
-// Index is monotonic in time and never falls across a call, except initialize.
+// Index is monotonic in time, and no call except initialize changes it at a fixed timestamp.
 
 methods {
     // Replace only the exponentiation loop. The rest of accrual runs as written.
@@ -11,6 +11,8 @@ persistent ghost growth(uint256, uint40, uint256) returns uint120 {
     // The growth factor is at least RAY.
     // tests/misc/z3/sgho_compound_per_second.py proves it: every iteration keeps `result` and `base` at least RAY.
     axiom forall uint256 r. forall uint40 s. forall uint256 t. growth(r, s, t) >= 10 ^ 27;
+    // Over zero elapsed time the growth factor is exactly RAY: the code returns RAY before the loop.
+    axiom forall uint256 r. forall uint40 s. forall uint256 t. t == s => growth(r, s, t) == 10 ^ 27;
     // From the same start, a later end never gives a smaller growth factor.
     // Assumed. roundedProductKeepsOrder below proves the rounding step this relies on.
     // The argument over the bits of the two durations is not machine-checked.
@@ -37,9 +39,9 @@ rule indexMonotoneInTime(env e1, env e2) {
     assert indexEarly <= indexLate, "the yield index decreased as time passed";
 }
 
-/// At a fixed timestamp, no call except initialize lowers the yield index.
+/// At a fixed timestamp, no call except initialize changes the yield index, including a rate change.
 /// With indexMonotoneInTime, the index never falls across any sequence of calls.
-rule indexNeverFallsAcrossCalls(method f, env e, calldataarg args)
+rule indexUnchangedAcrossCalls(method f, env e, calldataarg args)
 filtered {
     f -> !f.isView && !f.isPure && f.selector != sig:initialize(address,uint40,address,uint120,uint40,uint16).selector
 } {
@@ -48,7 +50,7 @@ filtered {
 
     f(e, args);
 
-    assert currentYieldIndex(e) >= before, "a call lowered the yield index";
+    assert currentYieldIndex(e) == before, "a call moved the yield index";
 }
 
 

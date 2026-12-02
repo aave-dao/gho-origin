@@ -31,6 +31,7 @@ methods {
 }
 
 // Give identical starting indices, rates and timestamps the same modeled accrual result.
+// accrualNeverLowersIndex in accrualScaling.spec proves both axioms against the real accrual code.
 persistent ghost accrueG(uint120, uint16, uint40, uint256) returns uint120 {
     // Model nondecreasing accrual because the rounded growth factor is at least RAY.
     axiom forall uint120 i. forall uint16 r. forall uint40 f. forall uint256 t. accrueG(i, r, f, t) >= i;
@@ -46,6 +47,7 @@ invariant lastUpdateNotInFuture(env e)
     storedLastUpdate() <= e.block.timestamp
     filtered { f -> !f.isPure }
     {
+        // Sound: block time never decreases, so every call that built the state read at e ran at or before e.
         preserved with (env eF) {
             require eF.block.timestamp <= e.block.timestamp, "calls happen before the time the invariant is read at";
         }
@@ -62,6 +64,7 @@ invariant pendingScheduleConsistent()
     && (storedPendingRateEffectiveAt() == 0 => storedPendingTargetRate() == 0)
     filtered { f -> !f.isPure }
     {
+        // Sound: lastUpdateNotInFuture is proven for every env, and the state before a call at eF was built by calls no later than eF.
         preserved with (env eF) {
             requireInvariant lastUpdateNotInFuture(eF);
         }

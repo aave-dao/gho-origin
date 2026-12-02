@@ -29,8 +29,10 @@ function victimAction(env e, uint8 op, uint256 amount, address receiver, address
 
 /// Check that an earlier action leaves the user's return amount unchanged when the user's call succeeds in both cases.
 rule noFrontRunning(method f) filtered { f -> isUserAction(f) } {
+
     env eA; env eV; calldataarg args;
     uint8 op; uint256 amount; address receiver; address owner;
+    
     require eV.block.timestamp >= eA.block.timestamp, "the attacker acts first";
 
     storage init = lastStorage;

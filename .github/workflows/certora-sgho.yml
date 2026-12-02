@@ -35,6 +35,7 @@ jobs:
             certora/sGho/conf/accrualScaling.conf
             certora/sGho/conf/exitLimits.conf
             certora/sGho/conf/frontRunning.conf
+            certora/sGho/conf/indexMonotone.conf
             certora/sGho/conf/invariant.conf
             certora/sGho/conf/payout.conf
             certora/sGho/conf/rounding.conf

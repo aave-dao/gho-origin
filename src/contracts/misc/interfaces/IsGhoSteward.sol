@@ -69,12 +69,6 @@ interface IsGhoSteward {
   error FundingAmountExceeded(uint256 maxFundingAmount);
 
   /**
-   * @notice Thrown when the funding amount exceeds the funding headroom.
-   * @param headroom The maximum amount of GHO that can be funded now
-   */
-  error FundingHeadroomExceeded(uint256 headroom);
-
-  /**
    * @notice Thrown when the aToken or vault does not redeem for GHO, or is `sGHO` itself.
    */
   error InvalidFundingSource();
@@ -131,7 +125,6 @@ interface IsGhoSteward {
    * @dev This contract needs `FUNDS_ADMIN_ROLE` on the collector.
    * @dev Reverts with `DebounceNotRespected` if called within `MINIMUM_DELAY` of the last funding.
    * @dev Reverts with `FundingAmountExceeded` if `amount` exceeds the maximum funding amount.
-   * @dev Reverts with `FundingHeadroomExceeded` if `amount` exceeds `getFundingHeadroom`.
    * @param amount Amount of GHO to send
    */
   function fundSGho(uint256 amount) external;
@@ -175,13 +168,6 @@ interface IsGhoSteward {
   function getLastFundingTimestamp() external view returns (uint256);
 
   /**
-   * @notice Returns the maximum amount of GHO that can be funded now.
-   * @dev Calculated as `totalAssets` plus `FUNDING_BUFFER_DURATION` of yield at the current `targetRate`, minus the GHO held by `sGHO`.
-   * @dev The buffer uses simple interest.
-   */
-  function getFundingHeadroom() external view returns (uint256);
-
-  /**
    * @notice Returns the collector funding `sGHO`.
    */
   function COLLECTOR() external view returns (ICollector);
@@ -215,10 +201,4 @@ interface IsGhoSteward {
    * @notice Returns the minimum delay between two fundings, in seconds.
    */
   function MINIMUM_DELAY() external view returns (uint256);
-
-  /**
-   * @notice Returns the funding buffer duration, in seconds.
-   * @dev A funding can leave `sGHO` holding up to this duration of yield above `totalAssets`.
-   */
-  function FUNDING_BUFFER_DURATION() external view returns (uint256);
 }

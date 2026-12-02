@@ -12,8 +12,6 @@ import {ICollector} from 'aave-v3-origin/contracts/treasury/ICollector.sol';
 import {IPool} from 'aave-v3-origin/contracts/interfaces/IPool.sol';
 import {IScaledBalanceToken} from 'aave-v3-origin/contracts/interfaces/IScaledBalanceToken.sol';
 import {WadRayMath} from 'aave-v3-origin/contracts/protocol/libraries/math/WadRayMath.sol';
-import {MathUtils} from 'aave-v3-origin/contracts/protocol/libraries/math/MathUtils.sol';
-import {PercentageMath} from 'aave-v3-origin/contracts/protocol/libraries/math/PercentageMath.sol';
 
 import {sGho} from 'src/contracts/sgho/sGho.sol';
 import {sGhoInstance} from 'src/contracts/sgho/instances/sGhoInstance.sol';
@@ -83,7 +81,6 @@ contract TestSGhoStewardFunding is Test {
   using SafeCast for uint256;
 
   uint256 internal constant MAX_FUNDING_AMOUNT = 100_000 ether;
-  uint256 internal constant FUNDING_BUFFER_DURATION = 90 days;
   uint16 internal constant SGHO_RATE = 10_00;
   uint256 internal constant DEPOSIT = 1_000 ether;
   uint256 internal constant COLLECTOR_FUNDS = 1_000 ether;
@@ -161,7 +158,7 @@ contract TestSGhoStewardFunding is Test {
   // ========================================
 
   function test_fundSGho(uint256 amount) external {
-    amount = bound(amount, 1, _expectedHeadroom());
+    amount = bound(amount, 1, COLLECTOR_FUNDS);
     uint256 collectorBefore = GHO.balanceOf(COLLECTOR);
 
     _assertFunds(address(GHO), amount);
@@ -172,7 +169,7 @@ contract TestSGhoStewardFunding is Test {
   /// @dev The collector loses exactly the scaled aToken balance a withdrawal of `amount` burns
   function test_fundSGhoFromAToken(uint256 amount, uint256 elapsed) external {
     _growIndex(bound(elapsed, 0, 365 days));
-    amount = bound(amount, 1, _expectedHeadroom());
+    amount = bound(amount, 1, IERC20(A_GHO).balanceOf(COLLECTOR));
     uint256 index = AAVE.normalizedIncome(address(GHO));
     uint256 scaledBefore = IScaledBalanceToken(A_GHO).scaledBalanceOf(COLLECTOR);
     uint256 scaledBurned = Math.mulDiv(amount, WadRayMath.RAY, index, Math.Rounding.Ceil);
@@ -199,7 +196,7 @@ contract TestSGhoStewardFunding is Test {
 
   function test_fundSGhoFromVault_staticAToken(uint256 amount, uint256 elapsed) external {
     _growIndex(bound(elapsed, 0, 365 days));
-    amount = bound(amount, 1, _expectedHeadroom());
+    amount = bound(amount, 1, STATA_GHO.maxWithdraw(COLLECTOR));
     uint256 sharesBefore = STATA_GHO.balanceOf(COLLECTOR);
     uint256 expectedShares = STATA_GHO.previewWithdraw(amount);
 
@@ -216,7 +213,7 @@ contract TestSGhoStewardFunding is Test {
   }
 
   function test_fundSGhoFromVault_erc4626(uint256 amount) external {
-    amount = bound(amount, 1, _expectedHeadroom());
+    amount = bound(amount, 1, VAULT_GHO.maxWithdraw(COLLECTOR));
     uint256 sharesBefore = VAULT_GHO.balanceOf(COLLECTOR);
     uint256 expectedShares = VAULT_GHO.previewWithdraw(amount);
 
@@ -249,36 +246,11 @@ contract TestSGhoStewardFunding is Test {
   // LIMITS
   // ========================================
 
-  /// @dev Headroom is sGHO liabilities plus 90 days of yield at the current rate, minus its GHO
-  function test_headroom() external view {
-    uint256 totalAssets = SGHO.totalAssets();
-    uint256 balance = GHO.balanceOf(address(SGHO));
-    assertGt(totalAssets, balance, 'no shortfall');
-    uint256 buffer = (totalAssets * SGHO_RATE * 90 days) / (100_00 * 365 days);
-    assertEq(STEWARD.getFundingHeadroom(), totalAssets + buffer - balance, 'headroom');
-  }
-
-  function test_fund_upToHeadroom() external {
-    uint256 headroom = STEWARD.getFundingHeadroom();
-
-    vm.expectRevert(
-      abi.encodeWithSelector(IsGhoSteward.FundingHeadroomExceeded.selector, headroom)
-    );
-    vm.prank(riskCouncil);
-    STEWARD.fundSGho(headroom + 1);
-
-    vm.prank(riskCouncil);
-    STEWARD.fundSGho(headroom);
-    assertEq(STEWARD.getFundingHeadroom(), 0, 'headroom left');
-  }
-
-  function test_revert_fund_overfunded() external {
+  /// @dev A funding does not depend on how much GHO sGHO already holds
+  function test_fund_sGhoHoldsMoreThanTotalAssets() external {
     deal(address(GHO), address(SGHO), SGHO.totalAssets() * 2);
-    assertEq(STEWARD.getFundingHeadroom(), 0, 'headroom');
 
-    vm.expectRevert(abi.encodeWithSelector(IsGhoSteward.FundingHeadroomExceeded.selector, 0));
-    vm.prank(riskCouncil);
-    STEWARD.fundSGho(1);
+    _assertFunds(address(GHO), 1 ether);
   }
 
   function test_revert_fund_aboveMaxFundingAmount() external {
@@ -474,17 +446,6 @@ contract TestSGhoStewardFunding is Test {
     assertEq(GHO.balanceOf(address(STEWARD)), 0, 'steward GHO');
     assertEq(IERC20(source).balanceOf(address(STEWARD)), 0, 'steward source');
     assertEq(STEWARD.getLastFundingTimestamp(), block.timestamp, 'last funding');
-  }
-
-  /// @dev sGHO liabilities plus 90 days of yield at the current rate, minus the GHO it holds
-  function _expectedHeadroom() internal view returns (uint256) {
-    uint256 totalAssets = SGHO.totalAssets();
-    uint256 buffer = Math.mulDiv(
-      totalAssets,
-      uint256(SGHO.targetRate()) * FUNDING_BUFFER_DURATION,
-      PercentageMath.PERCENTAGE_FACTOR * MathUtils.SECONDS_PER_YEAR
-    );
-    return totalAssets + buffer - GHO.balanceOf(address(SGHO));
   }
 
   /// @dev Borrows half the GHO reserve and lets interest accrue, so the aToken index grows

@@ -25,7 +25,6 @@ contract sGhoStewardTest is TestSGhoBase {
 
   address public collector = makeAddr('collector');
   uint256 public constant MAX_FUNDING_AMOUNT = 100_000 ether;
-  uint256 public constant FUNDING_BUFFER_DURATION = 90 days;
 
   function setUp() public override {
     super.setUp();
@@ -115,7 +114,6 @@ contract sGhoStewardTest is TestSGhoBase {
     assertEq(steward.SUPPLY_CAP_MANAGER_ROLE(), SUPPLY_CAP_MANAGER_ROLE);
     assertEq(steward.FUNDING_MANAGER_ROLE(), FUNDING_MANAGER_ROLE);
     assertEq(steward.MINIMUM_DELAY(), 1 days);
-    assertEq(steward.FUNDING_BUFFER_DURATION(), FUNDING_BUFFER_DURATION);
     assertEq(steward.getMaxFundingAmount(), MAX_FUNDING_AMOUNT);
     assertEq(steward.getLastFundingTimestamp(), 0);
     assertEq(address(steward.COLLECTOR()), collector);

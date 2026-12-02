@@ -1,0 +1,25 @@
+tests/unit/TestSGhoInitialization.t.sol
+  s_3ac7e60bd238cf::t_130e639694ed9e 197-204
+snapshots/sGho.Operations.json
+  s_3ac7e60bd238cf::t_e101bbd01407ec 18-22
+src/contracts/sgho/sGho.sol
+  s_3ac7e60bd238cf::t_ad9d3859bfc2dd 168
+tests/unit/TestSGhoTargetRateSchedule.t.sol
+  s_3ac7e60bd238cf::t_ad9d3859bfc2dd 71-72,269-270
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9260b84ed79f8568de6a8450744e38d5e8bc8b14",
+  "prompts": {},
+  "sessions": {
+    "s_3ac7e60bd238cf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c589adf7-fc59-4f60-9d3b-2c140f0f28ff",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": null
+    }
+  }
+}

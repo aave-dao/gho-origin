@@ -43,7 +43,7 @@ abstract contract sGho is
   /// @dev supplyCap The maximum total assets allowed in the vault, expressed in whole assets (not scaled by decimals).
   /// @dev pendingRateEffectiveAt The timestamp at which the scheduled update takes effect, zero if there is none.
   /// @dev pendingTargetRate The scheduled target rate, expressed in basis points.
-  /// @custom:storage-location erc7201:gho.storage.sGHO
+  /// @custom:storage-location erc7201:gho.storage.sGho
   struct sGhoStorage {
     uint120 yieldIndex;
     uint40 lastUpdate;
@@ -82,6 +82,7 @@ abstract contract sGho is
 
   /**
    * @dev Initializes the vault state. Must be called within an initializer or reinitializer.
+   * @dev Reverts with `InvalidDecimals` if the GHO token does not have the same decimals as the vault.
    * @dev Reverts if the initial yield index is below RAY or the initial checkpoint timestamp is in the future.
    * @param gho Address of the underlying GHO token.
    * @param initialSupplyCap The supply cap for the vault, in whole assets.
@@ -99,6 +100,7 @@ abstract contract sGho is
     uint16 initialTargetRate
   ) internal onlyInitializing {
     if (gho == address(0) || owner == address(0)) revert ZeroAddressNotAllowed();
+    if (IERC20Metadata(gho).decimals() != decimals()) revert InvalidDecimals();
 
     __ERC20_init('sGho', 'sGho');
     __ERC4626_init(IERC20(gho));

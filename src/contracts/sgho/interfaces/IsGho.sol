@@ -62,6 +62,11 @@ interface IsGho {
   error YieldIndexOverflow();
 
   /**
+   * @notice Thrown when the underlying asset does not have the same decimals as the vault.
+   */
+  error InvalidDecimals();
+
+  /**
    * @notice Thrown when a target rate update is scheduled with an effective timestamp in the past.
    */
   error EffectiveTimestampInPast();

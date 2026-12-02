@@ -1,0 +1,38 @@
+src/contracts/sgho/sGho.sol
+  s_3ac7e60bd238cf::t_f8fbe2925fe3e8 125,171-172,174-176,179,189,351-363
+  s_3ac7e60bd238cf::t_6ea864b481360c 184
+snapshots/sGho.Operations.json
+  s_3ac7e60bd238cf::t_169a21f6b530ce 2,7,12,17-22,28
+docs/sgho.md
+  s_3ac7e60bd238cf::t_169a21f6b530ce 29-35
+src/contracts/sgho/interfaces/IsGho.sol
+  s_3ac7e60bd238cf::t_f8fbe2925fe3e8 22
+  s_3ac7e60bd238cf::t_4273e60de35e60 23-26,28
+tests/unit/TestSGhoInitialization.t.sol
+  s_3ac7e60bd238cf::t_4273e60de35e60 85,97
+tests/unit/TestSGhoBase.t.sol
+  s_3ac7e60bd238cf::t_4273e60de35e60 172,181
+tests/unit/TestSGhoConfig.t.sol
+  s_3ac7e60bd238cf::t_4273e60de35e60 16
+tests/unit/TestSGhoTargetRateSchedule.t.sol
+  s_3ac7e60bd238cf::t_ba319580fab6d9 32-50
+  s_3ac7e60bd238cf::t_4273e60de35e60 91,230,285,289,319,813,817-818,822-823,825,836-840,857,860-861,880,883-884,886,904,907-908,910-911,946,949
+tests/unit/TestSGhoYield.t.sol
+  s_3ac7e60bd238cf::t_4273e60de35e60 1005,1021
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "04b32c774754e5a93c16af4bdc4ae8ce3d36f0ac",
+  "prompts": {},
+  "sessions": {
+    "s_3ac7e60bd238cf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c589adf7-fc59-4f60-9d3b-2c140f0f28ff",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Alexandru Niculae <43644109+avniculae@users.noreply.github.com>"
+    }
+  }
+}

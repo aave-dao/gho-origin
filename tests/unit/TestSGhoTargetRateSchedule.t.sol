@@ -32,7 +32,7 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
   function test_schedule_event() external {
     uint40 effectiveAt = (block.timestamp + 1 days).toUint40();
     vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.TargetRateUpdated(2000, effectiveAt);
+    emit IsGho.TargetRateScheduled(2000, effectiveAt);
     vm.prank(yManager);
     sgho.setTargetRate(2000, effectiveAt);
   }
@@ -67,9 +67,11 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
     uint256 expectedIndex = _emulateYieldIndex(sgho.yieldIndex(), 1000, 30 days);
 
     vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.TargetRateUpdated(2000, block.timestamp);
+    emit IsGho.TargetRateScheduled(2000, block.timestamp);
     vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.ExchangeRateUpdated(block.timestamp, expectedIndex);
+    emit IsGho.YieldIndexUpdated(block.timestamp, expectedIndex);
+    vm.expectEmit(true, true, true, true, address(sgho));
+    emit IsGho.TargetRateUpdated(2000, block.timestamp);
     vm.prank(yManager);
     sgho.setTargetRate(2000, block.timestamp.toUint40());
 
@@ -208,7 +210,9 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
 
     // The first deposit or withdrawal persists it, checkpointed at its effective timestamp
     vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.ExchangeRateUpdated(effectiveAt, indexAtEffective);
+    emit IsGho.YieldIndexUpdated(effectiveAt, indexAtEffective);
+    vm.expectEmit(true, true, true, true, address(sgho));
+    emit IsGho.TargetRateUpdated(2000, effectiveAt);
     vm.prank(user1);
     sgho.withdraw(10 ether, user1, user1);
 
@@ -263,11 +267,15 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
 
     // The due update is checkpointed at its effective timestamp, then the new rate at `now`
     vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.ExchangeRateUpdated(effectiveAt, indexAtEffective);
+    emit IsGho.YieldIndexUpdated(effectiveAt, indexAtEffective);
+    vm.expectEmit(true, true, true, true, address(sgho));
+    emit IsGho.TargetRateUpdated(2000, effectiveAt);
+    vm.expectEmit(true, true, true, true, address(sgho));
+    emit IsGho.TargetRateScheduled(3000, block.timestamp);
+    vm.expectEmit(true, true, true, true, address(sgho));
+    emit IsGho.YieldIndexUpdated(block.timestamp, indexNow);
     vm.expectEmit(true, true, true, true, address(sgho));
     emit IsGho.TargetRateUpdated(3000, block.timestamp);
-    vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.ExchangeRateUpdated(block.timestamp, indexNow);
     vm.prank(yManager);
     sgho.setTargetRate(3000, block.timestamp.toUint40());
 
@@ -297,9 +305,11 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
 
     // Scheduling persists the due update at its effective timestamp, without a checkpoint at `now`
     vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.ExchangeRateUpdated(effectiveAt, indexAtEffective);
+    emit IsGho.YieldIndexUpdated(effectiveAt, indexAtEffective);
     vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.TargetRateUpdated(3000, nextEffectiveAt);
+    emit IsGho.TargetRateUpdated(2000, effectiveAt);
+    vm.expectEmit(true, true, true, true, address(sgho));
+    emit IsGho.TargetRateScheduled(3000, nextEffectiveAt);
     vm.prank(yManager);
     sgho.setTargetRate(3000, nextEffectiveAt);
 
@@ -764,5 +774,184 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
       (shares * expectedIndex) / RAY,
       'Holder value must compound at each rate across the switch'
     );
+  }
+
+  // ========================================
+  // EVENTS
+  // ========================================
+
+  function test_events_schedule() external {
+    uint40 effectiveAt = (block.timestamp + 1 days).toUint40();
+
+    vm.recordLogs();
+    vm.prank(yManager);
+    sgho.setTargetRate(2000, effectiveAt);
+
+    Vm.Log[] memory logs = _yieldLogs(address(sgho));
+    assertEq(logs.length, 1, 'Unexpected number of events');
+    _assertLog(logs[0], IsGho.TargetRateScheduled.selector, abi.encode(2000, effectiveAt));
+  }
+
+  function test_events_immediate() external {
+    vm.warp(block.timestamp + 30 days);
+    uint256 expectedIndex = _emulateYieldIndex(sgho.yieldIndex(), 1000, 30 days);
+
+    vm.recordLogs();
+    vm.prank(yManager);
+    sgho.setTargetRate(2000, block.timestamp.toUint40());
+
+    Vm.Log[] memory logs = _yieldLogs(address(sgho));
+    assertEq(logs.length, 3, 'Unexpected number of events');
+    _assertLog(logs[0], IsGho.TargetRateScheduled.selector, abi.encode(2000, block.timestamp));
+    _assertLog(
+      logs[1],
+      IsGho.YieldIndexUpdated.selector,
+      abi.encode(block.timestamp, expectedIndex)
+    );
+    _assertLog(logs[2], IsGho.TargetRateUpdated.selector, abi.encode(2000, block.timestamp));
+  }
+
+  /// @dev The yield index event is skipped when the index was already updated at this timestamp
+  function test_events_immediate_indexAlreadyUpdated() external {
+    vm.warp(block.timestamp + 30 days);
+    vm.prank(yManager);
+    sgho.setTargetRate(2000, block.timestamp.toUint40());
+
+    vm.recordLogs();
+    vm.prank(yManager);
+    sgho.setTargetRate(3000, block.timestamp.toUint40());
+
+    Vm.Log[] memory logs = _yieldLogs(address(sgho));
+    assertEq(logs.length, 2, 'Unexpected number of events');
+    _assertLog(logs[0], IsGho.TargetRateScheduled.selector, abi.encode(3000, block.timestamp));
+    _assertLog(logs[1], IsGho.TargetRateUpdated.selector, abi.encode(3000, block.timestamp));
+  }
+
+  function test_events_scheduledUpdateAppliedOnDeposit() external {
+    uint256 index0 = sgho.yieldIndex();
+    uint40 effectiveAt = (block.timestamp + 10 days).toUint40();
+    vm.prank(yManager);
+    sgho.setTargetRate(2000, effectiveAt);
+
+    vm.warp(effectiveAt + 30 days);
+    uint256 indexAtEffective = _emulateYieldIndex(index0, 1000, 10 days);
+
+    vm.recordLogs();
+    vm.prank(user1);
+    sgho.deposit(100 ether, user1);
+
+    Vm.Log[] memory logs = _yieldLogs(address(sgho));
+    assertEq(logs.length, 2, 'Unexpected number of events');
+    _assertLog(
+      logs[0],
+      IsGho.YieldIndexUpdated.selector,
+      abi.encode(effectiveAt, indexAtEffective)
+    );
+    _assertLog(logs[1], IsGho.TargetRateUpdated.selector, abi.encode(2000, effectiveAt));
+  }
+
+  function test_events_scheduledUpdateAppliedOnNextSchedule() external {
+    uint256 index0 = sgho.yieldIndex();
+    uint40 effectiveAt = (block.timestamp + 10 days).toUint40();
+    vm.prank(yManager);
+    sgho.setTargetRate(2000, effectiveAt);
+
+    vm.warp(effectiveAt + 30 days);
+    uint256 indexAtEffective = _emulateYieldIndex(index0, 1000, 10 days);
+    uint40 nextEffectiveAt = (block.timestamp + 10 days).toUint40();
+
+    vm.recordLogs();
+    vm.prank(yManager);
+    sgho.setTargetRate(3000, nextEffectiveAt);
+
+    Vm.Log[] memory logs = _yieldLogs(address(sgho));
+    assertEq(logs.length, 3, 'Unexpected number of events');
+    _assertLog(
+      logs[0],
+      IsGho.YieldIndexUpdated.selector,
+      abi.encode(effectiveAt, indexAtEffective)
+    );
+    _assertLog(logs[1], IsGho.TargetRateUpdated.selector, abi.encode(2000, effectiveAt));
+    _assertLog(logs[2], IsGho.TargetRateScheduled.selector, abi.encode(3000, nextEffectiveAt));
+  }
+
+  function test_events_scheduledUpdateAppliedOnNextImmediate() external {
+    uint256 index0 = sgho.yieldIndex();
+    uint40 effectiveAt = (block.timestamp + 10 days).toUint40();
+    vm.prank(yManager);
+    sgho.setTargetRate(2000, effectiveAt);
+
+    vm.warp(effectiveAt + 30 days);
+    uint256 indexAtEffective = _emulateYieldIndex(index0, 1000, 10 days);
+    uint256 indexNow = _emulateYieldIndex(indexAtEffective, 2000, 30 days);
+
+    vm.recordLogs();
+    vm.prank(yManager);
+    sgho.setTargetRate(3000, block.timestamp.toUint40());
+
+    Vm.Log[] memory logs = _yieldLogs(address(sgho));
+    assertEq(logs.length, 5, 'Unexpected number of events');
+    _assertLog(
+      logs[0],
+      IsGho.YieldIndexUpdated.selector,
+      abi.encode(effectiveAt, indexAtEffective)
+    );
+    _assertLog(logs[1], IsGho.TargetRateUpdated.selector, abi.encode(2000, effectiveAt));
+    _assertLog(logs[2], IsGho.TargetRateScheduled.selector, abi.encode(3000, block.timestamp));
+    _assertLog(logs[3], IsGho.YieldIndexUpdated.selector, abi.encode(block.timestamp, indexNow));
+    _assertLog(logs[4], IsGho.TargetRateUpdated.selector, abi.encode(3000, block.timestamp));
+  }
+
+  function test_events_overwriteWithSchedule() external {
+    uint40 effectiveAt = (block.timestamp + 10 days).toUint40();
+    vm.prank(yManager);
+    sgho.setTargetRate(2000, effectiveAt);
+
+    vm.warp(block.timestamp + 1 days);
+    uint40 nextEffectiveAt = (block.timestamp + 20 days).toUint40();
+
+    vm.recordLogs();
+    vm.prank(yManager);
+    sgho.setTargetRate(3000, nextEffectiveAt);
+
+    Vm.Log[] memory logs = _yieldLogs(address(sgho));
+    assertEq(logs.length, 2, 'Unexpected number of events');
+    _assertLog(logs[0], IsGho.PendingTargetRateCancelled.selector, abi.encode(2000, effectiveAt));
+    _assertLog(logs[1], IsGho.TargetRateScheduled.selector, abi.encode(3000, nextEffectiveAt));
+  }
+
+  function test_events_overwriteWithImmediate() external {
+    uint256 index0 = sgho.yieldIndex();
+    uint40 effectiveAt = (block.timestamp + 10 days).toUint40();
+    vm.prank(yManager);
+    sgho.setTargetRate(2000, effectiveAt);
+
+    vm.warp(block.timestamp + 1 days);
+    uint256 indexNow = _emulateYieldIndex(index0, 1000, 1 days);
+
+    vm.recordLogs();
+    vm.prank(yManager);
+    sgho.setTargetRate(3000, block.timestamp.toUint40());
+
+    Vm.Log[] memory logs = _yieldLogs(address(sgho));
+    assertEq(logs.length, 4, 'Unexpected number of events');
+    _assertLog(logs[0], IsGho.PendingTargetRateCancelled.selector, abi.encode(2000, effectiveAt));
+    _assertLog(logs[1], IsGho.TargetRateScheduled.selector, abi.encode(3000, block.timestamp));
+    _assertLog(logs[2], IsGho.YieldIndexUpdated.selector, abi.encode(block.timestamp, indexNow));
+    _assertLog(logs[3], IsGho.TargetRateUpdated.selector, abi.encode(3000, block.timestamp));
+  }
+
+  function test_events_cancel() external {
+    uint40 effectiveAt = (block.timestamp + 10 days).toUint40();
+    vm.prank(yManager);
+    sgho.setTargetRate(2000, effectiveAt);
+
+    vm.recordLogs();
+    vm.prank(yManager);
+    sgho.cancelPendingTargetRate();
+
+    Vm.Log[] memory logs = _yieldLogs(address(sgho));
+    assertEq(logs.length, 1, 'Unexpected number of events');
+    _assertLog(logs[0], IsGho.PendingTargetRateCancelled.selector, abi.encode(2000, effectiveAt));
   }
 }

@@ -3,6 +3,7 @@
 pragma solidity ^0.8.19;
 
 import {stdStorage, StdStorage} from 'forge-std/Test.sol';
+import {Vm} from 'forge-std/Vm.sol';
 import {TestnetProcedures, TestnetERC20} from 'lib/aave-v3-origin/tests/utils/TestnetProcedures.sol';
 import {IAccessControl} from 'openzeppelin-contracts/contracts/access/IAccessControl.sol';
 import {AccessControlUpgradeable} from 'openzeppelin-contracts-upgradeable/contracts/access/AccessControlUpgradeable.sol';
@@ -14,6 +15,7 @@ import {IERC20Errors} from 'openzeppelin-contracts/contracts/interfaces/draft-IE
 import {IERC20Metadata as IERC20} from 'openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol';
 import {Math} from 'openzeppelin-contracts/contracts/utils/math/Math.sol';
 import {SafeCast} from 'openzeppelin-contracts/contracts/utils/math/SafeCast.sol';
+import {Errors} from 'openzeppelin-contracts/contracts/utils/Errors.sol';
 import {TransparentUpgradeableProxy} from 'openzeppelin-contracts/contracts/proxy/transparent/TransparentUpgradeableProxy.sol';
 import {PausableUpgradeable} from 'openzeppelin-contracts-upgradeable/contracts/utils/PausableUpgradeable.sol';
 
@@ -167,6 +169,35 @@ contract TestSGhoBase is TestnetProcedures {
 
   /// @dev Reads the raw (persisted) sGho storage, bypassing the lazy pending-aware getters.
   /// The plain casts truncate deliberately: they extract the fields of the packed slot.
+  /// @dev Returns the recorded rate and yield index events of `vault`, in emission order
+  function _yieldLogs(address vault) internal returns (Vm.Log[] memory) {
+    Vm.Log[] memory logs = vm.getRecordedLogs();
+    Vm.Log[] memory yieldLogs = new Vm.Log[](logs.length);
+    uint256 count;
+    for (uint256 i; i < logs.length; ++i) {
+      if (logs[i].emitter != vault || logs[i].topics.length == 0) continue;
+      bytes32 topic = logs[i].topics[0];
+      if (
+        topic == IsGho.YieldInitialized.selector ||
+        topic == IsGho.TargetRateScheduled.selector ||
+        topic == IsGho.YieldIndexUpdated.selector ||
+        topic == IsGho.TargetRateUpdated.selector ||
+        topic == IsGho.PendingTargetRateCancelled.selector
+      ) {
+        yieldLogs[count++] = logs[i];
+      }
+    }
+    assembly {
+      mstore(yieldLogs, count)
+    }
+    return yieldLogs;
+  }
+
+  function _assertLog(Vm.Log memory log, bytes32 topic, bytes memory data) internal pure {
+    assertEq(log.topics[0], topic, 'Unexpected event');
+    assertEq(log.data, data, 'Unexpected event data');
+  }
+
   function _rawStorage(
     sGho target
   )

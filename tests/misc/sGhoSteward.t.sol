@@ -177,7 +177,7 @@ contract sGhoStewardTest is TestSGhoBase {
     uint256 indexBefore = sgho.convertToAssets(RAY);
 
     vm.expectEmit(true, true, true, true, address(steward));
-    emit IsGhoSteward.TargetRateUpdated(riskCouncil, 400, block.timestamp.toUint40());
+    emit IsGhoSteward.TargetRateScheduled(riskCouncil, 400, block.timestamp.toUint40());
     vm.prank(riskCouncil);
     steward.setTargetRate(400, block.timestamp.toUint40());
 
@@ -190,7 +190,7 @@ contract sGhoStewardTest is TestSGhoBase {
     uint40 effectiveAt = (block.timestamp + 1 days).toUint40();
 
     vm.expectEmit(true, true, true, true, address(steward));
-    emit IsGhoSteward.TargetRateUpdated(riskCouncil, 400, effectiveAt);
+    emit IsGhoSteward.TargetRateScheduled(riskCouncil, 400, effectiveAt);
     vm.prank(riskCouncil);
     steward.setTargetRate(400, effectiveAt);
 

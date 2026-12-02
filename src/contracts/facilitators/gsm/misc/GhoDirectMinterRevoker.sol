@@ -7,11 +7,15 @@ import {IGhoDirectMinterRevoker} from 'src/contracts/facilitators/gsm/misc/IGhoD
 
 /**
  * @title GhoDirectMinterRevoker
+ * @author TokenLogic
  * @notice Emergency contract to revoke MINTER_ROLE on any GhoDirectFacilitator.
  * @dev Must hold DEFAULT_ADMIN_ROLE on the target facilitator.
  */
 contract GhoDirectMinterRevoker is IGhoDirectMinterRevoker, Ownable2StepWithGuardian {
-  constructor(address owner, address guardian) Ownable2StepWithGuardian(owner, guardian) {}
+  constructor(
+    address initialOwner,
+    address initialGuardian
+  ) Ownable2StepWithGuardian(initialOwner, initialGuardian) {}
 
   /// @inheritdoc IGhoDirectMinterRevoker
   function revokeMinter(address facilitator, address account) external onlyOwnerOrGuardian {

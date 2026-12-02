@@ -35,7 +35,13 @@ contract GhoDirectMinterRevokerForkTest is Test {
   GhoDirectMinterRevoker internal revoker;
 
   function setUp() public {
-    vm.createSelectFork(vm.envString('RPC_MAINNET'), FORK_BLOCK);
+    string memory rpc = vm.envOr('RPC_MAINNET', string(''));
+    if (bytes(rpc).length == 0) {
+      vm.skip(true);
+      return;
+    }
+
+    vm.createSelectFork(rpc, FORK_BLOCK);
     revoker = new GhoDirectMinterRevoker(EXECUTOR_LVL_1, GUARDIAN);
 
     vm.startPrank(EXECUTOR_LVL_1);

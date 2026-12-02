@@ -1,0 +1,33 @@
+src/contracts/sgho/sGho.sol
+  s_3ac7e60bd238cf::t_1617094ce753f9 40-43,46-49,229,261,273
+  s_3ac7e60bd238cf::t_374458257d73ca 65-66,81,333
+  s_3ac7e60bd238cf::t_e153f8d7697136 18-20,25,302-304,306
+docs/sgho.md
+  s_3ac7e60bd238cf::t_374458257d73ca 11,15
+src/contracts/sgho/instances/sGhoInstanceStoragePatch.sol
+  s_3ac7e60bd238cf::t_e153f8d7697136 9
+  s_3ac7e60bd238cf::t_374458257d73ca 30-32
+src/contracts/sgho/interfaces/IsGho.sol
+  s_3ac7e60bd238cf::t_374458257d73ca 101
+  s_3ac7e60bd238cf::t_1617094ce753f9 10,20,25,31,38,57,60-61,72-73,78-79,85,93,107-109,114-116,121-123
+  s_3ac7e60bd238cf::t_e153f8d7697136 86-87,94,141,148,155-156
+src/contracts/sgho/instances/sGhoInstance.sol
+  s_3ac7e60bd238cf::t_e153f8d7697136 8
+  s_3ac7e60bd238cf::t_374458257d73ca 22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fb9710b4bf4903d311f08f948c1ecb2970562267",
+  "prompts": {},
+  "sessions": {
+    "s_3ac7e60bd238cf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c589adf7-fc59-4f60-9d3b-2c140f0f28ff",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Alexandru Niculae <43644109+avniculae@users.noreply.github.com>"
+    }
+  }
+}

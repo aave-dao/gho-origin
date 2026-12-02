@@ -17,13 +17,13 @@ Governance holds `DEFAULT_ADMIN_ROLE`. Every other role starts with the risk cou
 
 ## Target rate
 
-- `setTargetRate(targetRate, effectiveAt)` sets the rate in force from `effectiveAt`. It reverts with `RateUnchanged` if `targetRate` is already in force, and overwrites any scheduled update.
+- `setTargetRate(targetRate, effectiveAt)` sets the rate that applies from `effectiveAt`. It reverts with `RateUnchanged` if `targetRate` is already the current rate, and overwrites any scheduled update.
 - `cancelTargetRate()` drops a scheduled update that is not yet effective.
 - Passing the same `targetRate` and `effectiveAt` to the stewards of every chain keeps the yield indexes in sync. `effectiveAt == now` applies immediately, for single-chain deployments.
 
 ## Supply cap
 
-`setSupplyCap(supplyCap)` takes whole GHO units (no decimals). It reverts with `SupplyCapUnchanged` if the value is already set, and above `uint40`.
+`setSupplyCap(supplyCap)` takes whole assets (not scaled by decimals). It reverts with `SupplyCapUnchanged` if the value is already set, and above `uint40`.
 
 ## Funding
 
@@ -37,6 +37,6 @@ Every funding is limited in three ways:
 
 - At most one funding per `MINIMUM_DELAY` (one day), from any source.
 - At most `getMaxFundingAmount()` per funding. It is set at deployment, and only `DEFAULT_ADMIN_ROLE` can change it.
-- After the funding, `sGHO` holds at most its liabilities (`totalAssets`) plus `FUNDING_BUFFER_DURATION` of yield at the current `targetRate`. `getFundingHeadroom()` returns how much can be funded now.
+- After the funding, `sGHO` holds at most `totalAssets` plus `FUNDING_BUFFER_DURATION` of yield at the current `targetRate`. `getFundingHeadroom()` returns how much can be funded now.
 
 A funding reverts if `sGHO` receives less GHO than `amount`.

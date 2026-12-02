@@ -16,7 +16,7 @@ import {IsGhoSteward} from 'src/contracts/misc/interfaces/IsGhoSteward.sol';
 
 /**
  * @title sGhoSteward
- * @author BGD Labs
+ * @author TokenLogic & Aave Labs
  * @notice Helper contract for managing rate and supply cap parameters for sGho, and for funding
  * sGho with GHO from the collector.
  */
@@ -47,13 +47,14 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
   /// @inheritdoc IsGhoSteward
   ICollector public immutable COLLECTOR;
 
-  /// @notice Maximum amount of GHO a single funding can send
+  /// @dev Maximum amount of GHO a single funding can send
   uint256 internal _maxFundingAmount;
 
-  /// @notice Timestamp of the last funding
+  /// @dev Timestamp of the last funding
   uint256 internal _lastFundingTimestamp;
 
   /**
+   * @dev Constructor.
    * @param owner Address granted `DEFAULT_ADMIN_ROLE`
    * @param riskCouncil Address granted every other role
    * @param sGho Address of the sGho contract
@@ -197,8 +198,8 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
   }
 
   /**
-   * @dev Checks the debounce, the per-funding cap and that sGho ends up holding at most its
-   * liabilities plus `FUNDING_BUFFER_DURATION` of yield, then records the funding time.
+   * @dev Validates the funding against the minimum delay, the maximum funding amount and the funding headroom.
+   * @dev Records the funding timestamp.
    * @param amount Amount of GHO to fund
    * @return The GHO held by sGho before the funding
    */
@@ -223,8 +224,8 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
   }
 
   /**
-   * @dev Checks sGho received `amount`, sends any `source` left on this contract back to the
-   * collector and emits `SGhoFunded`.
+   * @dev Reverts with `FundingNotReceived` if sGho received less than `amount`.
+   * @dev Returns any `source` left on this contract to the collector.
    * @param source Token taken from the collector
    * @param amount Amount of GHO funded
    * @param balanceBefore The GHO held by sGho before the funding

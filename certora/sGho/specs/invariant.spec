@@ -67,6 +67,9 @@ invariant pendingScheduleConsistent()
         // Sound: lastUpdateNotInFuture is proven for every env, and the state before a call at eF was built by calls no later than eF.
         preserved with (env eF) {
             requireInvariant lastUpdateNotInFuture(eF);
+            // Sound: block time is a Unix time, so it is never zero. Zero is also the stored value for "no change scheduled",
+            // so at time zero setTargetRate(rate, 0) would pass the past-timestamp check and store a rate with no effective time.
+            require eF.block.timestamp > 0, "block time is never zero";
         }
     }
 

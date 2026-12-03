@@ -26,13 +26,13 @@ sGHO can run on several chains with an identical yield index, as long as every c
 
 ## Events
 
-| Event                        | Emitted when                                                                                                            |
-| :--------------------------- | :---------------------------------------------------------------------------------------------------------------------- |
-| `TargetRateScheduled`        | `setTargetRate` is called, including with `effectiveAt == now`                                                          |
-| `YieldUpdated`               | The yield index and the target rate are written to storage: at initialization, and when a target rate update is applied |
-| `PendingTargetRateCancelled` | A scheduled update is cancelled or replaced by a new one                                                                |
+| Event                        | Emitted when                                                                 |
+| :--------------------------- | :--------------------------------------------------------------------------- |
+| `TargetRateScheduled`        | `setTargetRate` is called, including with `effectiveAt == now`               |
+| `YieldUpdated`               | The yield index and the target rate are updated, including at initialization |
+| `PendingTargetRateCancelled` | A scheduled update is cancelled or replaced by a new one                     |
 
-A scheduled update is written to storage by the next rate update, deposit or withdrawal, so `YieldUpdated` can be emitted after `effectiveAt`. It carries `effectiveAt`, not the block timestamp.
+A scheduled update takes effect at `effectiveAt`. `YieldUpdated` is emitted by the first rate update, deposit or withdrawal at or after `effectiveAt`. It carries `effectiveAt`, not the block timestamp.
 
 ## Roles
 

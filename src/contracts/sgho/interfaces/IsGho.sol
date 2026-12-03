@@ -20,7 +20,8 @@ interface IsGho {
 
   /**
    * @notice Emitted when the yield index and the target rate are updated, including at initialization.
-   * @dev A scheduled update emits it when it is applied, which can be after `timestamp`.
+   * @dev A scheduled update takes effect at `timestamp`.
+   * @dev The event is emitted by the first rate update, deposit or withdrawal at or after `timestamp`.
    * @param yieldIndex The yield index at `timestamp`, expressed in RAY.
    * @param targetRate The target rate from `timestamp`, in basis points.
    * @param timestamp The timestamp from which both values apply. It is never in the future.

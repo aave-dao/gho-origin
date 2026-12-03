@@ -27,6 +27,7 @@ contract sGhoStewardTest is TestSGhoBase {
 
     steward = new sGhoSteward(governance, riskCouncil, address(sgho));
     sgho.grantRole(sgho.YIELD_MANAGER_ROLE(), address(steward));
+    sgho.grantRole(sgho.RATE_CANCELLER_ROLE(), address(steward));
   }
 
   // ========================================
@@ -286,6 +287,17 @@ contract sGhoStewardTest is TestSGhoBase {
 
     vm.expectRevert(_craftError(caller, RATE_MANAGER_ROLE));
     vm.prank(caller);
+    steward.cancelTargetRate();
+  }
+
+  /// @dev The steward needs `RATE_CANCELLER_ROLE` on sGho to cancel
+  function test_revert_cancelTargetRate_stewardNotRateCanceller() public {
+    vm.prank(riskCouncil);
+    steward.setTargetRate(2000, (block.timestamp + 1 days).toUint40());
+    sgho.revokeRole(sgho.RATE_CANCELLER_ROLE(), address(steward));
+
+    vm.expectRevert(_craftError(address(steward), sgho.RATE_CANCELLER_ROLE()));
+    vm.prank(riskCouncil);
     steward.cancelTargetRate();
   }
 
@@ -559,5 +571,6 @@ contract sGhoStewardTest is TestSGhoBase {
     );
     l2Steward = new sGhoSteward(governance, riskCouncil, address(l2));
     l2.grantRole(l2.YIELD_MANAGER_ROLE(), address(l2Steward));
+    l2.grantRole(l2.RATE_CANCELLER_ROLE(), address(l2Steward));
   }
 }

@@ -80,6 +80,9 @@ abstract contract sGho is
   /// @inheritdoc IsGho
   bytes32 public constant YIELD_MANAGER_ROLE = keccak256('YIELD_MANAGER_ROLE');
 
+  /// @inheritdoc IsGho
+  bytes32 public constant RATE_CANCELLER_ROLE = keccak256('RATE_CANCELLER_ROLE');
+
   /**
    * @dev Initializes the vault state. Must be called within an initializer or reinitializer.
    * @dev Reverts with `InvalidDecimals` if the GHO token does not have the same decimals as the vault.
@@ -180,7 +183,7 @@ abstract contract sGho is
   }
 
   /// @inheritdoc IsGho
-  function cancelPendingTargetRate() external onlyRole(YIELD_MANAGER_ROLE) {
+  function cancelPendingTargetRate() external onlyRole(RATE_CANCELLER_ROLE) {
     uint40 effectiveAt = _getSGhoStorage().pendingRateEffectiveAt;
     if (effectiveAt == 0 || block.timestamp >= effectiveAt) {
       revert NoPendingTargetRate();

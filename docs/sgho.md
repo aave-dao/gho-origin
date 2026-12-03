@@ -36,11 +36,12 @@ A scheduled update is written to storage by the next rate update, deposit or wit
 
 ## Roles
 
-| Role                  | Can                                                                          |
-| :-------------------- | :--------------------------------------------------------------------------- |
-| `PAUSE_GUARDIAN_ROLE` | Pause and unpause deposits, withdrawals and transfers                        |
-| `TOKEN_RESCUER_ROLE`  | Rescue tokens sent to the vault by mistake, except GHO                       |
-| `YIELD_MANAGER_ROLE`  | Set or schedule the target rate, cancel a scheduled rate, set the supply cap |
+| Role                  | Can                                                    |
+| :-------------------- | :----------------------------------------------------- |
+| `PAUSE_GUARDIAN_ROLE` | Pause and unpause deposits, withdrawals and transfers  |
+| `TOKEN_RESCUER_ROLE`  | Rescue tokens sent to the vault by mistake, except GHO |
+| `YIELD_MANAGER_ROLE`  | Set or schedule the target rate, set the supply cap    |
+| `RATE_CANCELLER_ROLE` | Cancel a scheduled target rate update                  |
 
 ## Integrator notes
 

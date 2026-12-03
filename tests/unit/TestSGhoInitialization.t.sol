@@ -192,6 +192,10 @@ contract TestSGhoInitialization is TestSGhoBase {
     assertEq(newSgho.lastUpdate(), block.timestamp, 'Last update mismatch');
   }
 
+  function test_getter_RATE_CANCELLER_ROLE() external view {
+    assertEq(sgho.RATE_CANCELLER_ROLE(), keccak256('RATE_CANCELLER_ROLE'), 'Role id mismatch');
+  }
+
   function test_revision() external view {
     assertEq(sGhoInstance(address(sgho)).SGHO_REVISION(), 2, 'Revision mismatch');
   }

@@ -12,7 +12,7 @@
 | `RATE_MANAGER_ROLE`       | Set, schedule or cancel the `targetRate` |
 | `SUPPLY_CAP_MANAGER_ROLE` | Set the `supplyCap`                      |
 
-Governance holds `DEFAULT_ADMIN_ROLE`. Every other role starts with the risk council. The steward needs `YIELD_MANAGER_ROLE` on `sGHO`.
+Governance holds `DEFAULT_ADMIN_ROLE`. Every other role starts with the risk council. The steward needs `YIELD_MANAGER_ROLE` and `RATE_CANCELLER_ROLE` on `sGHO`.
 
 ## Target rate
 

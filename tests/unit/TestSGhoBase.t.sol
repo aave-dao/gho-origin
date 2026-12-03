@@ -42,7 +42,8 @@ contract TestSGhoBase is TestnetProcedures {
   uint256 internal user1PrivateKey;
   address internal user2;
   address internal Admin;
-  address internal yManager; // Yield manager user
+  address internal yManager; // Yield manager user, also holds the rate canceller role
+  address internal rateCanceller; // Holds the rate canceller role only
   address internal fundsAdmin; // Funds admin user
 
   uint16 internal constant MAX_SAFE_RATE = 50_00; // 50%
@@ -61,6 +62,7 @@ contract TestSGhoBase is TestnetProcedures {
     user2 = makeAddr('0xCAFE');
     Admin = makeAddr('0x1234'); // proxy admin address
     yManager = makeAddr('0xDEAD'); // Yield manager address
+    rateCanceller = makeAddr('rateCanceller');
     fundsAdmin = makeAddr('0xA11D'); // Funds admin address
 
     // Deploy Mocks & sGho
@@ -89,6 +91,8 @@ contract TestSGhoBase is TestnetProcedures {
     );
 
     sgho.grantRole(sgho.YIELD_MANAGER_ROLE(), yManager);
+    sgho.grantRole(sgho.RATE_CANCELLER_ROLE(), yManager);
+    sgho.grantRole(sgho.RATE_CANCELLER_ROLE(), rateCanceller);
     sgho.grantRole(sgho.TOKEN_RESCUER_ROLE(), fundsAdmin);
 
     deal(address(user1), 10 ether);
@@ -161,6 +165,7 @@ contract TestSGhoBase is TestnetProcedures {
       )
     );
     newSgho.grantRole(newSgho.YIELD_MANAGER_ROLE(), yManager);
+    newSgho.grantRole(newSgho.RATE_CANCELLER_ROLE(), yManager);
   }
 
   // Mirrors sGho.sGhoStorageLocation

@@ -58,9 +58,19 @@ interface IsGhoSteward {
   error InvalidAmount();
 
   /**
-   * @notice Thrown when funding before `MINIMUM_DELAY` has passed since the last funding.
+   * @notice Thrown when an update is made before its minimum delay has passed since the last one.
    */
   error DebounceNotRespected();
+
+  /**
+   * @notice Thrown when a target rate update is scheduled less than `MINIMUM_RATE_DELAY` ahead.
+   */
+  error EffectiveTimestampTooSoon();
+
+  /**
+   * @notice Thrown when the supply cap change exceeds `MAX_SUPPLY_CAP_PERCENT_CHANGE`.
+   */
+  error UpdateNotInRange();
 
   /**
    * @notice Thrown when the funding amount exceeds the maximum funding amount.
@@ -97,6 +107,7 @@ interface IsGhoSteward {
    * @notice Updates `targetRate` on `sGHO`, effective at `effectiveAt`.
    * @dev Only callable by `RATE_MANAGER_ROLE`.
    * @dev Reverts with `RateUnchanged` if `targetRate` is already the current target rate.
+   * @dev Reverts with `EffectiveTimestampTooSoon` if `effectiveAt` is less than `MINIMUM_RATE_DELAY` ahead.
    * @dev Overwrites a scheduled update that is not yet effective.
    * @param targetRate New annual rate, in basis points
    * @param effectiveAt Timestamp at which the rate takes effect
@@ -115,6 +126,8 @@ interface IsGhoSteward {
    * @dev Only callable by `SUPPLY_CAP_MANAGER_ROLE`.
    * @dev Supply cap is in whole assets (not scaled by decimals).
    * @dev Reverts with `SupplyCapUnchanged` if the supply cap is already set to the given value.
+   * @dev Reverts with `DebounceNotRespected` if called within `MINIMUM_SUPPLY_CAP_DELAY` of the last supply cap update.
+   * @dev Reverts with `UpdateNotInRange` if the change exceeds `MAX_SUPPLY_CAP_PERCENT_CHANGE` of the current supply cap.
    * @param supplyCap_ New `supplyCap` to set.
    */
   function setSupplyCap(uint256 supplyCap_) external;
@@ -123,7 +136,7 @@ interface IsGhoSteward {
    * @notice Sends GHO held by the collector to `sGHO`.
    * @dev Only callable by `FUNDING_MANAGER_ROLE`.
    * @dev This contract needs `FUNDS_ADMIN_ROLE` on the collector.
-   * @dev Reverts with `DebounceNotRespected` if called within `MINIMUM_DELAY` of the last funding.
+   * @dev Reverts with `DebounceNotRespected` if called within `MINIMUM_FUNDING_DELAY` of the last funding.
    * @dev Reverts with `FundingAmountExceeded` if `amount` exceeds the maximum funding amount.
    * @param amount Amount of GHO to send
    */
@@ -168,6 +181,11 @@ interface IsGhoSteward {
   function getLastFundingTimestamp() external view returns (uint256);
 
   /**
+   * @notice Returns the timestamp of the last supply cap update.
+   */
+  function getLastSupplyCapUpdateTimestamp() external view returns (uint256);
+
+  /**
    * @notice Returns the collector funding `sGHO`.
    */
   function COLLECTOR() external view returns (ICollector);
@@ -200,5 +218,20 @@ interface IsGhoSteward {
   /**
    * @notice Returns the minimum delay between two fundings, in seconds.
    */
-  function MINIMUM_DELAY() external view returns (uint256);
+  function MINIMUM_FUNDING_DELAY() external view returns (uint256);
+
+  /**
+   * @notice Returns the minimum delay between scheduling a target rate update and its effective timestamp, in seconds.
+   */
+  function MINIMUM_RATE_DELAY() external view returns (uint256);
+
+  /**
+   * @notice Returns the minimum delay between two supply cap updates, in seconds.
+   */
+  function MINIMUM_SUPPLY_CAP_DELAY() external view returns (uint256);
+
+  /**
+   * @notice Returns the maximum supply cap change per update, relative to the current supply cap, in basis points.
+   */
+  function MAX_SUPPLY_CAP_PERCENT_CHANGE() external view returns (uint256);
 }

@@ -8,6 +8,7 @@ import {SafeERC20} from 'openzeppelin-contracts/contracts/token/ERC20/utils/Safe
 import {ICollector} from 'aave-v3-origin/contracts/treasury/ICollector.sol';
 import {IPool} from 'aave-v3-origin/contracts/interfaces/IPool.sol';
 import {AToken} from 'aave-v3-origin/contracts/protocol/tokenization/AToken.sol';
+import {PercentageMath} from 'aave-v3-origin/contracts/protocol/libraries/math/PercentageMath.sol';
 import {IsGho} from 'src/contracts/sgho/interfaces/IsGho.sol';
 import {IsGhoSteward} from 'src/contracts/misc/interfaces/IsGhoSteward.sol';
 
@@ -19,6 +20,7 @@ import {IsGhoSteward} from 'src/contracts/misc/interfaces/IsGhoSteward.sol';
  */
 contract sGhoSteward is AccessControl, IsGhoSteward {
   using SafeERC20 for IERC20;
+  using PercentageMath for uint256;
 
   /// @inheritdoc IsGhoSteward
   bytes32 public constant RATE_MANAGER_ROLE = keccak256('RATE_MANAGER_ROLE');
@@ -30,7 +32,16 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
   bytes32 public constant FUNDING_MANAGER_ROLE = keccak256('FUNDING_MANAGER_ROLE');
 
   /// @inheritdoc IsGhoSteward
-  uint256 public constant MINIMUM_DELAY = 1 days;
+  uint256 public constant MINIMUM_FUNDING_DELAY = 1 days;
+
+  /// @inheritdoc IsGhoSteward
+  uint256 public constant MINIMUM_RATE_DELAY = 5 days;
+
+  /// @inheritdoc IsGhoSteward
+  uint256 public constant MINIMUM_SUPPLY_CAP_DELAY = 36 hours;
+
+  /// @inheritdoc IsGhoSteward
+  uint256 public constant MAX_SUPPLY_CAP_PERCENT_CHANGE = PercentageMath.PERCENTAGE_FACTOR;
 
   /// @inheritdoc IsGhoSteward
   IsGho public immutable SGHO;
@@ -46,6 +57,9 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
 
   /// @dev Timestamp of the last funding
   uint256 internal _lastFundingTimestamp;
+
+  /// @dev Timestamp of the last supply cap update
+  uint256 internal _lastSupplyCapUpdateTimestamp;
 
   /**
    * @dev Constructor.
@@ -76,6 +90,9 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
     if (targetRate == SGHO.targetRate()) {
       revert RateUnchanged();
     }
+    if (effectiveAt < block.timestamp + MINIMUM_RATE_DELAY) {
+      revert EffectiveTimestampTooSoon();
+    }
 
     SGHO.setTargetRate(targetRate, effectiveAt);
     emit TargetRateScheduled(msg.sender, targetRate, effectiveAt);
@@ -94,6 +111,17 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
     if (currentSupplyCap == supplyCap) {
       revert SupplyCapUnchanged();
     }
+    if (block.timestamp - _lastSupplyCapUpdateTimestamp < MINIMUM_SUPPLY_CAP_DELAY) {
+      revert DebounceNotRespected();
+    }
+    uint256 change = supplyCap > currentSupplyCap
+      ? supplyCap - currentSupplyCap
+      : currentSupplyCap - supplyCap;
+    if (change > currentSupplyCap.percentMul(MAX_SUPPLY_CAP_PERCENT_CHANGE)) {
+      revert UpdateNotInRange();
+    }
+
+    _lastSupplyCapUpdateTimestamp = block.timestamp;
 
     SGHO.setSupplyCap(supplyCap);
     emit SupplyCapUpdated(msg.sender, supplyCap);
@@ -163,14 +191,19 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
     return _lastFundingTimestamp;
   }
 
+  /// @inheritdoc IsGhoSteward
+  function getLastSupplyCapUpdateTimestamp() external view returns (uint256) {
+    return _lastSupplyCapUpdateTimestamp;
+  }
+
   /**
-   * @dev Validates the funding against the minimum delay and the maximum funding amount.
+   * @dev Validates the funding against `MINIMUM_FUNDING_DELAY` and the maximum funding amount.
    * @dev Records the funding timestamp.
    * @param amount Amount of GHO to fund
    * @return The GHO held by sGho before the funding
    */
   function _validateFunding(uint256 amount) internal returns (uint256) {
-    if (block.timestamp - _lastFundingTimestamp < MINIMUM_DELAY) {
+    if (block.timestamp - _lastFundingTimestamp < MINIMUM_FUNDING_DELAY) {
       revert DebounceNotRespected();
     }
     if (amount == 0) {

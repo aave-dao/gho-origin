@@ -18,12 +18,18 @@ The constructor grants only `DEFAULT_ADMIN_ROLE`, to the owner. The admin grants
 ## Target rate
 
 - `setTargetRate(targetRate, effectiveAt)` sets the rate that applies from `effectiveAt`. It reverts with `RateUnchanged` if `targetRate` is already the current rate, and overwrites any scheduled update.
+- `effectiveAt` must be at least `MINIMUM_RATE_DELAY` (five days) ahead, so the steward cannot change the rate at once. Until then, any `RATE_CANCELLER_ROLE` holder on `sGHO` can cancel the update.
 - `cancelTargetRate()` drops a scheduled update that is not yet effective.
-- Passing the same `targetRate` and `effectiveAt` to the stewards of every chain keeps the yield indexes in sync. `effectiveAt == now` applies immediately, for single-chain deployments.
+- Passing the same `targetRate` and `effectiveAt` to the stewards of every chain keeps the yield indexes in sync.
 
 ## Supply cap
 
 `setSupplyCap(supplyCap)` takes whole assets (not scaled by decimals). It reverts with `SupplyCapUnchanged` if the value is already set, and above `uint40`.
+
+Every update is limited in two ways:
+
+- At most one update per `MINIMUM_SUPPLY_CAP_DELAY` (36 hours).
+- The change is at most `MAX_SUPPLY_CAP_PERCENT_CHANGE` (100%) of the current supply cap, up or down. A supply cap of 0 is allowed, and the steward cannot raise it afterwards.
 
 ## Funding
 
@@ -35,7 +41,7 @@ The constructor grants only `DEFAULT_ADMIN_ROLE`, to the owner. The admin grants
 
 Every funding is limited in two ways:
 
-- At most one funding per `MINIMUM_DELAY` (one day), from any source.
+- At most one funding per `MINIMUM_FUNDING_DELAY` (one day), from any source.
 - At most `getMaxFundingAmount()` per funding. It is set at deployment, and only `DEFAULT_ADMIN_ROLE` can change it.
 
 A funding reverts if `sGHO` receives less GHO than `amount`.

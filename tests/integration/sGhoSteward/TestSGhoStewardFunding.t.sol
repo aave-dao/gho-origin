@@ -275,7 +275,7 @@ contract TestSGhoStewardFunding is Test {
     STEWARD.fundSGho(0);
   }
 
-  /// @dev A funding is allowed again exactly `MINIMUM_DELAY` after the last one, from any source
+  /// @dev A funding is allowed again exactly `MINIMUM_FUNDING_DELAY` after the last one, from any source
   function test_revert_fund_debounce() external {
     vm.prank(riskCouncil);
     STEWARD.fundSGho(1 ether);
@@ -452,6 +452,7 @@ contract TestSGhoStewardFunding is Test {
     assertEq(GHO.balanceOf(address(STEWARD)), 0, 'steward GHO');
     assertEq(IERC20(source).balanceOf(address(STEWARD)), 0, 'steward source');
     assertEq(STEWARD.getLastFundingTimestamp(), block.timestamp, 'last funding');
+    assertEq(STEWARD.getLastSupplyCapUpdateTimestamp(), 0, 'last supply cap update');
   }
 
   /// @dev Borrows half the GHO reserve and lets interest accrue, so the aToken index grows

@@ -27,6 +27,8 @@ contract sGhoStewardTest is TestSGhoBase {
   uint256 public constant MAX_FUNDING_AMOUNT = 100_000 ether;
 
   function setUp() public override {
+    // The first supply cap update needs `MINIMUM_SUPPLY_CAP_DELAY` to have passed since timestamp 0
+    vm.warp(36 hours);
     super.setUp();
 
     steward = _deploySteward({
@@ -154,7 +156,11 @@ contract sGhoStewardTest is TestSGhoBase {
     assertEq(steward.RATE_MANAGER_ROLE(), RATE_MANAGER_ROLE);
     assertEq(steward.SUPPLY_CAP_MANAGER_ROLE(), SUPPLY_CAP_MANAGER_ROLE);
     assertEq(steward.FUNDING_MANAGER_ROLE(), FUNDING_MANAGER_ROLE);
-    assertEq(steward.MINIMUM_DELAY(), 1 days);
+    assertEq(steward.MINIMUM_FUNDING_DELAY(), 1 days);
+    assertEq(steward.MINIMUM_RATE_DELAY(), 5 days);
+    assertEq(steward.MINIMUM_SUPPLY_CAP_DELAY(), 36 hours);
+    assertEq(steward.MAX_SUPPLY_CAP_PERCENT_CHANGE(), 100_00);
+    assertEq(steward.getLastSupplyCapUpdateTimestamp(), 0);
     assertEq(steward.getMaxFundingAmount(), MAX_FUNDING_AMOUNT);
     assertEq(steward.getLastFundingTimestamp(), 0);
     assertEq(address(steward.COLLECTOR()), collector);
@@ -211,22 +217,22 @@ contract sGhoStewardTest is TestSGhoBase {
   // TARGET RATE
   // ========================================
 
-  function test_setTargetRate_immediate() public {
-    vm.warp(block.timestamp + 30 days);
-    uint256 indexBefore = sgho.convertToAssets(RAY);
+  /// @dev An update is rejected unless it is scheduled at least `MINIMUM_RATE_DELAY` ahead
+  function test_revert_setTargetRate_tooSoon(uint256 lead) public {
+    lead = bound(lead, 0, 5 days - 1);
 
-    vm.expectEmit(true, true, true, true, address(steward));
-    emit IsGhoSteward.TargetRateScheduled(riskCouncil, 400, block.timestamp.toUint40());
+    vm.expectRevert(IsGhoSteward.EffectiveTimestampTooSoon.selector);
     vm.prank(riskCouncil);
-    steward.setTargetRate(400, block.timestamp.toUint40());
+    steward.setTargetRate(400, (block.timestamp + lead).toUint40());
 
-    assertEq(sgho.targetRate(), 400, 'Rate not applied');
-    assertEq(sgho.yieldIndex(), indexBefore, 'Index not checkpointed at the old rate');
-    assertEq(sgho.lastUpdate(), block.timestamp, 'Checkpoint not taken now');
+    (uint16 pendingRate, uint40 pendingEffectiveAt) = sgho.pendingTargetRate();
+    assertEq(pendingRate, 0, 'Nothing must be scheduled');
+    assertEq(pendingEffectiveAt, 0, 'Nothing must be scheduled');
+    assertEq(sgho.targetRate(), 1000, 'Rate must not change');
   }
 
   function test_setTargetRate_scheduled() public {
-    uint40 effectiveAt = (block.timestamp + 1 days).toUint40();
+    uint40 effectiveAt = (block.timestamp + 5 days).toUint40();
 
     vm.expectEmit(true, true, true, true, address(steward));
     emit IsGhoSteward.TargetRateScheduled(riskCouncil, 400, effectiveAt);
@@ -245,7 +251,7 @@ contract sGhoStewardTest is TestSGhoBase {
   function test_setTargetRate_fuzz(uint16 rate, uint32 delay) public {
     rate = (bound(rate, 0, MAX_SAFE_RATE)).toUint16();
     vm.assume(rate != sgho.targetRate());
-    uint40 effectiveAt = (block.timestamp + delay).toUint40();
+    uint40 effectiveAt = (block.timestamp + 5 days + delay).toUint40();
 
     vm.prank(riskCouncil);
     steward.setTargetRate(rate, effectiveAt);
@@ -255,7 +261,7 @@ contract sGhoStewardTest is TestSGhoBase {
   }
 
   function test_revert_setTargetRate_pastEffectiveAt() public {
-    vm.expectRevert(IsGho.EffectiveTimestampInPast.selector);
+    vm.expectRevert(IsGhoSteward.EffectiveTimestampTooSoon.selector);
     vm.prank(riskCouncil);
     steward.setTargetRate(400, (block.timestamp - 1).toUint40());
   }
@@ -265,7 +271,7 @@ contract sGhoStewardTest is TestSGhoBase {
 
     vm.expectRevert(IsGho.MaxRateExceeded.selector);
     vm.prank(riskCouncil);
-    steward.setTargetRate(rate, block.timestamp.toUint40());
+    steward.setTargetRate(rate, (block.timestamp + 5 days).toUint40());
   }
 
   // ========================================
@@ -275,16 +281,17 @@ contract sGhoStewardTest is TestSGhoBase {
   function test_revert_setTargetRate_unchanged() public {
     vm.expectRevert(IsGhoSteward.RateUnchanged.selector);
     vm.prank(riskCouncil);
-    steward.setTargetRate(1000, block.timestamp.toUint40());
+    steward.setTargetRate(1000, (block.timestamp + 5 days).toUint40());
 
+    // The unchanged check comes before the minimum delay check
     vm.expectRevert(IsGhoSteward.RateUnchanged.selector);
     vm.prank(riskCouncil);
-    steward.setTargetRate(1000, (block.timestamp + 1 days).toUint40());
+    steward.setTargetRate(1000, block.timestamp.toUint40());
   }
 
   /// @dev A due update counts as in force even before sGho persists it
   function test_revert_setTargetRate_unchangedAfterDueUpdate() public {
-    uint40 effectiveAt = (block.timestamp + 1 days).toUint40();
+    uint40 effectiveAt = (block.timestamp + 5 days).toUint40();
     vm.prank(riskCouncil);
     steward.setTargetRate(2000, effectiveAt);
 
@@ -294,7 +301,7 @@ contract sGhoStewardTest is TestSGhoBase {
 
     vm.expectRevert(IsGhoSteward.RateUnchanged.selector);
     vm.prank(riskCouncil);
-    steward.setTargetRate(2000, (block.timestamp + 1 days).toUint40());
+    steward.setTargetRate(2000, (block.timestamp + 5 days).toUint40());
   }
 
   /// @dev The rate in force is rejected even with an update pending; cancelling goes through
@@ -342,7 +349,7 @@ contract sGhoStewardTest is TestSGhoBase {
     newRate = pick == 0 ? 1000 : pick == 1
       ? scheduledRate
       : (bound(newRate, 0, MAX_SAFE_RATE)).toUint16();
-    delay = (bound(delay, 1, 365 days)).toUint32();
+    delay = (bound(delay, 5 days, 365 days)).toUint32();
     elapsed = (bound(elapsed, 0, 730 days)).toUint32();
     vm.assume(scheduledRate != sgho.targetRate());
 
@@ -356,7 +363,7 @@ contract sGhoStewardTest is TestSGhoBase {
       vm.expectRevert(IsGhoSteward.RateUnchanged.selector);
     }
     vm.prank(riskCouncil);
-    steward.setTargetRate(newRate, (block.timestamp + 1 days).toUint40());
+    steward.setTargetRate(newRate, (block.timestamp + 5 days).toUint40());
   }
 
   // ========================================
@@ -410,7 +417,7 @@ contract sGhoStewardTest is TestSGhoBase {
   /// @dev The steward needs `RATE_CANCELLER_ROLE` on sGho to cancel
   function test_revert_cancelTargetRate_stewardNotRateCanceller() public {
     vm.prank(riskCouncil);
-    steward.setTargetRate(2000, (block.timestamp + 1 days).toUint40());
+    steward.setTargetRate(2000, (block.timestamp + 5 days).toUint40());
     sgho.revokeRole(sgho.RATE_CANCELLER_ROLE(), address(steward));
 
     vm.expectRevert(_craftError(address(steward), sgho.RATE_CANCELLER_ROLE()));
@@ -461,48 +468,113 @@ contract sGhoStewardTest is TestSGhoBase {
   // SUPPLY CAP
   // ========================================
 
-  function test_supplyCap() public {
-    uint256 initialSupplyCap = sgho.supplyCap();
-    assertEq(initialSupplyCap, SUPPLY_CAP_UNITS);
+  /// @dev The supply cap can be doubled in one update
+  function test_setSupplyCap_doubled() public {
+    assertEq(sgho.supplyCap(), SUPPLY_CAP_UNITS);
+    uint256 newSupplyCap = uint256(SUPPLY_CAP_UNITS) * 2;
 
     vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.SupplyCapUpdated(type(uint40).max);
+    emit IsGho.SupplyCapUpdated(newSupplyCap);
     vm.expectEmit(true, true, true, true, address(steward));
-    emit IsGhoSteward.SupplyCapUpdated(riskCouncil, type(uint40).max);
+    emit IsGhoSteward.SupplyCapUpdated(riskCouncil, newSupplyCap);
     vm.prank(riskCouncil);
-    steward.setSupplyCap(type(uint40).max);
+    steward.setSupplyCap(newSupplyCap);
 
-    uint256 supplyCapAfterUpdate = sgho.supplyCap();
-    assertEq(supplyCapAfterUpdate, type(uint40).max);
+    assertEq(sgho.supplyCap(), newSupplyCap, 'Supply cap not updated');
+    assertEq(steward.getLastSupplyCapUpdateTimestamp(), block.timestamp, 'Timestamp not recorded');
+    assertEq(steward.getLastFundingTimestamp(), 0, 'Funding timestamp must not change');
+  }
 
+  function test_revert_setSupplyCap_aboveRange() public {
+    vm.expectRevert(IsGhoSteward.UpdateNotInRange.selector);
+    vm.prank(riskCouncil);
+    steward.setSupplyCap(uint256(SUPPLY_CAP_UNITS) * 2 + 1);
+
+    assertEq(sgho.supplyCap(), SUPPLY_CAP_UNITS, 'Supply cap must not change');
+    assertEq(steward.getLastSupplyCapUpdateTimestamp(), 0, 'Timestamp must not be recorded');
+  }
+
+  function test_setSupplyCap_withinRange_fuzz(uint256 newSupplyCap) public {
+    newSupplyCap = bound(newSupplyCap, 0, uint256(SUPPLY_CAP_UNITS) * 2);
+    vm.assume(newSupplyCap != SUPPLY_CAP_UNITS);
+
+    vm.prank(riskCouncil);
+    steward.setSupplyCap(newSupplyCap);
+
+    assertEq(sgho.supplyCap(), newSupplyCap, 'Supply cap not updated');
+    assertEq(steward.getLastSupplyCapUpdateTimestamp(), block.timestamp, 'Timestamp not recorded');
+  }
+
+  function test_revert_setSupplyCap_aboveRange_fuzz(uint256 newSupplyCap) public {
+    newSupplyCap = bound(newSupplyCap, uint256(SUPPLY_CAP_UNITS) * 2 + 1, type(uint256).max);
+
+    vm.expectRevert(IsGhoSteward.UpdateNotInRange.selector);
+    vm.prank(riskCouncil);
+    steward.setSupplyCap(newSupplyCap);
+  }
+
+  /// @dev A supply cap of 0 is allowed, and the steward cannot raise it afterwards
+  function test_setSupplyCap_zero() public {
+    vm.prank(riskCouncil);
+    steward.setSupplyCap(0);
+    assertEq(sgho.supplyCap(), 0, 'Supply cap not set to 0');
+
+    vm.warp(block.timestamp + 36 hours);
+    vm.expectRevert(IsGhoSteward.UpdateNotInRange.selector);
+    vm.prank(riskCouncil);
+    steward.setSupplyCap(1);
+  }
+
+  /// @dev A second update is allowed exactly `MINIMUM_SUPPLY_CAP_DELAY` after the last one
+  function test_revert_setSupplyCap_debounce() public {
+    uint256 firstSupplyCap = uint256(SUPPLY_CAP_UNITS) * 2;
+    uint256 secondSupplyCap = firstSupplyCap * 2;
+    vm.prank(riskCouncil);
+    steward.setSupplyCap(firstSupplyCap);
+    uint256 firstUpdate = block.timestamp;
+
+    vm.warp(firstUpdate + 36 hours - 1);
+    vm.expectRevert(IsGhoSteward.DebounceNotRespected.selector);
+    vm.prank(riskCouncil);
+    steward.setSupplyCap(secondSupplyCap);
+    assertEq(steward.getLastSupplyCapUpdateTimestamp(), firstUpdate, 'Timestamp must not change');
+
+    vm.warp(firstUpdate + 36 hours);
+    vm.prank(riskCouncil);
+    steward.setSupplyCap(secondSupplyCap);
+    assertEq(sgho.supplyCap(), secondSupplyCap, 'Supply cap not updated');
+    assertEq(steward.getLastSupplyCapUpdateTimestamp(), block.timestamp, 'Timestamp not recorded');
+  }
+
+  function test_revert_setSupplyCap_unchanged() public {
+    vm.expectRevert(IsGhoSteward.SupplyCapUnchanged.selector);
+    vm.prank(riskCouncil);
+    steward.setSupplyCap(SUPPLY_CAP_UNITS);
+  }
+
+  function test_revert_setSupplyCap_afterRoleRevoked() public {
     vm.prank(governance);
     steward.revokeRole(SUPPLY_CAP_MANAGER_ROLE, riskCouncil);
 
-    vm.startPrank(riskCouncil);
-
     vm.expectRevert(_craftError(riskCouncil, SUPPLY_CAP_MANAGER_ROLE));
-    steward.setSupplyCap(1e6);
+    vm.prank(riskCouncil);
+    steward.setSupplyCap(uint256(SUPPLY_CAP_UNITS) * 2);
   }
 
-  function test_invalidSupplyCap(uint256 newSupplyCap) public {
-    newSupplyCap = bound(newSupplyCap, uint256(type(uint40).max) + 1, type(uint256).max);
-
-    uint256 initialSupplyCap = sgho.supplyCap();
-    assertEq(initialSupplyCap, SUPPLY_CAP_UNITS);
-
-    vm.startPrank(riskCouncil);
-
-    steward.setSupplyCap(type(uint40).max);
-
-    uint256 supplyCapAfterUpdate = sgho.supplyCap();
-    assertEq(supplyCapAfterUpdate, type(uint40).max);
-
-    vm.expectRevert(abi.encodeWithSelector(IsGhoSteward.SupplyCapUnchanged.selector));
-    steward.setSupplyCap(type(uint40).max);
+  /// @dev A supply cap above `uint40` is within range only when the current one is near the top
+  function test_revert_setSupplyCap_aboveUint40(uint256 newSupplyCap) public {
+    sgho.grantRole(sgho.YIELD_MANAGER_ROLE(), address(this));
+    sgho.setSupplyCap(type(uint40).max);
+    newSupplyCap = bound(
+      newSupplyCap,
+      uint256(type(uint40).max) + 1,
+      uint256(type(uint40).max) * 2
+    );
 
     vm.expectRevert(
       abi.encodeWithSignature('SafeCastOverflowedUintDowncast(uint8,uint256)', 40, newSupplyCap)
     );
+    vm.prank(riskCouncil);
     steward.setSupplyCap(newSupplyCap);
   }
 
@@ -523,7 +595,7 @@ contract sGhoStewardTest is TestSGhoBase {
     // One rate change scheduled on both stewards at the same effectiveAt, executed 12h apart
     uint256 checkpointIndex = sgho.yieldIndex();
     uint256 checkpointTime = sgho.lastUpdate();
-    uint40 effectiveAt = (block.timestamp + 1 days).toUint40();
+    uint40 effectiveAt = (block.timestamp + 6 days).toUint40();
     vm.prank(riskCouncil);
     steward.setTargetRate(1500, effectiveAt);
     vm.warp(block.timestamp + 12 hours);
@@ -547,10 +619,11 @@ contract sGhoStewardTest is TestSGhoBase {
     vm.warp(block.timestamp + 180 days);
     (sGho l2, sGhoSteward l2Steward) = _coldStartFrom(sgho);
 
+    uint40 effectiveAt = (block.timestamp + 5 days).toUint40();
     vm.prank(riskCouncil);
-    l2Steward.setTargetRate(1200, block.timestamp.toUint40());
+    l2Steward.setTargetRate(1200, effectiveAt);
 
-    vm.warp(block.timestamp + 365 days);
+    vm.warp(effectiveAt + 365 days);
     assertTrue(
       l2.convertToAssets(RAY) != sgho.convertToAssets(RAY),
       'A standalone update must desync'
@@ -568,7 +641,7 @@ contract sGhoStewardTest is TestSGhoBase {
 
     for (uint256 k = 0; k < 5; k++) {
       uint256 roundSeed = uint256(keccak256(abi.encode(seed, k)));
-      uint256 effectiveAt = block.timestamp + bound(roundSeed, 2, 90 days);
+      uint256 effectiveAt = block.timestamp + 5 days + bound(roundSeed, 2, 90 days);
       // One in three rounds repeats the rate in force, which both stewards must reject
       uint16 newRate = (roundSeed >> 64) % 3 == 0
         ? rate
@@ -605,8 +678,10 @@ contract sGhoStewardTest is TestSGhoBase {
     uint256 effectiveAt,
     uint16 rateInForce
   ) internal returns (bool) {
-    uint256 execA = block.timestamp + ((roundSeed >> 32) % (effectiveAt - block.timestamp));
-    uint256 execB = block.timestamp + ((roundSeed >> 96) % (effectiveAt - block.timestamp));
+    // Both executions keep at least `MINIMUM_RATE_DELAY` before the effective timestamp
+    uint256 window = effectiveAt - 5 days - block.timestamp;
+    uint256 execA = block.timestamp + ((roundSeed >> 32) % window);
+    uint256 execB = block.timestamp + ((roundSeed >> 96) % window);
 
     bool acceptedA;
     bool acceptedB;

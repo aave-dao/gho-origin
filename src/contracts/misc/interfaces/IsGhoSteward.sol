@@ -68,7 +68,7 @@ interface IsGhoSteward {
   error EffectiveTimestampTooSoon();
 
   /**
-   * @notice Thrown when the supply cap change exceeds `MAX_SUPPLY_CAP_PERCENT_CHANGE`.
+   * @notice Thrown when an update exceeds its maximum allowed change.
    */
   error UpdateNotInRange();
 

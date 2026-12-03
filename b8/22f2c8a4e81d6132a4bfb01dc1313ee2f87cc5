@@ -1,0 +1,21 @@
+src/contracts/sgho/interfaces/IsGho.sol
+  s_3ac7e60bd238cf::t_4c05b89b0521ec 23-24
+docs/sgho.md
+  s_3ac7e60bd238cf::t_4c05b89b0521ec 29-33,35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b822f2c8a4e81d6132a4bfb01dc1313ee2f87cc5",
+  "prompts": {},
+  "sessions": {
+    "s_3ac7e60bd238cf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c589adf7-fc59-4f60-9d3b-2c140f0f28ff",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Alexandru Niculae <43644109+avniculae@users.noreply.github.com>"
+    }
+  }
+}

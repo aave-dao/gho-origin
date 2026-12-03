@@ -36,6 +36,7 @@ contract sGhoStewardTest is TestSGhoBase {
       maxFundingAmount: MAX_FUNDING_AMOUNT
     });
     sgho.grantRole(sgho.YIELD_MANAGER_ROLE(), address(steward));
+    sgho.grantRole(sgho.RATE_CANCELLER_ROLE(), address(steward));
 
     vm.startPrank(governance);
     steward.grantRole(RATE_MANAGER_ROLE, riskCouncil);
@@ -406,6 +407,17 @@ contract sGhoStewardTest is TestSGhoBase {
     steward.cancelTargetRate();
   }
 
+  /// @dev The steward needs `RATE_CANCELLER_ROLE` on sGho to cancel
+  function test_revert_cancelTargetRate_stewardNotRateCanceller() public {
+    vm.prank(riskCouncil);
+    steward.setTargetRate(2000, (block.timestamp + 1 days).toUint40());
+    sgho.revokeRole(sgho.RATE_CANCELLER_ROLE(), address(steward));
+
+    vm.expectRevert(_craftError(address(steward), sgho.RATE_CANCELLER_ROLE()));
+    vm.prank(riskCouncil);
+    steward.cancelTargetRate();
+  }
+
   function test_revert_cancelTargetRate_nothingPending() public {
     vm.expectRevert(IsGho.NoPendingTargetRate.selector);
     vm.prank(riskCouncil);
@@ -686,6 +698,7 @@ contract sGhoStewardTest is TestSGhoBase {
     l2Steward.grantRole(FUNDING_MANAGER_ROLE, riskCouncil);
     vm.stopPrank();
     l2.grantRole(l2.YIELD_MANAGER_ROLE(), address(l2Steward));
+    l2.grantRole(l2.RATE_CANCELLER_ROLE(), address(l2Steward));
   }
 
   function _deploySteward(

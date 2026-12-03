@@ -401,10 +401,10 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
     );
   }
 
-  function test_revert_cancel_notYieldManager(address caller) external {
+  function test_revert_cancel_notRateCanceller(address caller) external {
     // The proxy admin cannot reach the implementation at all; the truncation reads the address
     address proxyAdmin = address(uint160(uint256(vm.load(address(sgho), ERC1967Utils.ADMIN_SLOT))));
-    vm.assume(caller != yManager && caller != proxyAdmin);
+    vm.assume(caller != yManager && caller != rateCanceller && caller != proxyAdmin);
     vm.prank(yManager);
     sgho.setTargetRate(2000, (block.timestamp + 10 days).toUint40());
 
@@ -412,11 +412,75 @@ contract TestSGhoTargetRateSchedule is TestSGhoBase {
       abi.encodeWithSelector(
         IAccessControl.AccessControlUnauthorizedAccount.selector,
         caller,
-        sgho.YIELD_MANAGER_ROLE()
+        sgho.RATE_CANCELLER_ROLE()
       )
     );
     vm.prank(caller);
     sgho.cancelPendingTargetRate();
+  }
+
+  /// @dev `YIELD_MANAGER_ROLE` alone does not allow cancelling
+  function test_revert_cancel_yieldManagerWithoutRateCancellerRole() external {
+    address yieldManagerOnly = makeAddr('yieldManagerOnly');
+    sgho.grantRole(sgho.YIELD_MANAGER_ROLE(), yieldManagerOnly);
+    vm.prank(yieldManagerOnly);
+    sgho.setTargetRate(2000, (block.timestamp + 10 days).toUint40());
+
+    vm.expectRevert(
+      abi.encodeWithSelector(
+        IAccessControl.AccessControlUnauthorizedAccount.selector,
+        yieldManagerOnly,
+        sgho.RATE_CANCELLER_ROLE()
+      )
+    );
+    vm.prank(yieldManagerOnly);
+    sgho.cancelPendingTargetRate();
+  }
+
+  /// @dev `RATE_CANCELLER_ROLE` alone allows cancelling an update scheduled by the yield manager
+  function test_cancel_byRateCanceller() external {
+    uint40 effectiveAt = (block.timestamp + 10 days).toUint40();
+    vm.prank(yManager);
+    sgho.setTargetRate(2000, effectiveAt);
+    (uint120 rawIndex, uint40 rawLastUpdate, uint16 rawRate, , ) = _rawStorage(sgho);
+
+    vm.expectEmit(true, true, true, true, address(sgho));
+    emit IsGho.PendingTargetRateCancelled(2000, effectiveAt);
+    vm.prank(rateCanceller);
+    sgho.cancelPendingTargetRate();
+
+    (
+      uint120 rawIndexAfter,
+      uint40 rawLastUpdateAfter,
+      uint16 rawRateAfter,
+      uint40 rawEffectiveAt,
+      uint16 rawPendingRate
+    ) = _rawStorage(sgho);
+    assertEq(rawIndexAfter, rawIndex, 'Index must not change');
+    assertEq(rawLastUpdateAfter, rawLastUpdate, 'lastUpdate must not change');
+    assertEq(rawRateAfter, rawRate, 'Rate must not change');
+    assertEq(rawEffectiveAt, 0, 'Pending timestamp not cleared');
+    assertEq(rawPendingRate, 0, 'Pending rate not cleared');
+
+    vm.warp(effectiveAt + 1);
+    assertEq(sgho.targetRate(), 1000, 'Cancelled rate must not take effect');
+  }
+
+  /// @dev `RATE_CANCELLER_ROLE` alone does not allow setting the target rate or the supply cap
+  function test_revert_rateCanceller_cannotSetRateOrCap() external {
+    bytes memory unauthorized = abi.encodeWithSelector(
+      IAccessControl.AccessControlUnauthorizedAccount.selector,
+      rateCanceller,
+      sgho.YIELD_MANAGER_ROLE()
+    );
+
+    vm.expectRevert(unauthorized);
+    vm.prank(rateCanceller);
+    sgho.setTargetRate(2000, (block.timestamp + 10 days).toUint40());
+
+    vm.expectRevert(unauthorized);
+    vm.prank(rateCanceller);
+    sgho.setSupplyCap(1);
   }
 
   function test_revert_cancel_nothingPending() external {

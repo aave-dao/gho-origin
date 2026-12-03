@@ -13,7 +13,7 @@
 | `SUPPLY_CAP_MANAGER_ROLE` | Set the `supplyCap`                      |
 | `FUNDING_MANAGER_ROLE`    | Fund `sGHO` from the collector           |
 
-The constructor grants only `DEFAULT_ADMIN_ROLE`, to the owner. The admin grants every other role afterwards. Governance is expected to hold `DEFAULT_ADMIN_ROLE` and the risk council the other three. The steward needs `YIELD_MANAGER_ROLE` on `sGHO` and `FUNDS_ADMIN_ROLE` on the collector.
+The constructor grants only `DEFAULT_ADMIN_ROLE`, to the owner. The admin grants every other role afterwards. Governance is expected to hold `DEFAULT_ADMIN_ROLE` and the risk council the other three. The steward needs `YIELD_MANAGER_ROLE` and `RATE_CANCELLER_ROLE` on `sGHO`, and `FUNDS_ADMIN_ROLE` on the collector.
 
 ## Target rate
 

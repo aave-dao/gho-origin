@@ -128,7 +128,7 @@ interface IsGho {
 
   /**
    * @notice Cancels the scheduled target rate update.
-   * @dev Only callable by `YIELD_MANAGER_ROLE`.
+   * @dev Only callable by `RATE_CANCELLER_ROLE`.
    * @dev Reverts with `NoPendingTargetRate` if no update is scheduled or it is already effective.
    */
   function cancelPendingTargetRate() external;
@@ -212,4 +212,11 @@ interface IsGho {
    * @return The role identifier.
    */
   function YIELD_MANAGER_ROLE() external view returns (bytes32);
+
+  /**
+   * @notice Returns the identifier of the Rate Canceller role.
+   * @dev This role can cancel a scheduled target rate update.
+   * @return The role identifier.
+   */
+  function RATE_CANCELLER_ROLE() external view returns (bytes32);
 }

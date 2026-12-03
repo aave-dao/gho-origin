@@ -1002,7 +1002,7 @@ contract TestSGhoYield is TestSGhoBase {
   // EVENT TESTS
   // ========================================
 
-  function test_ExchangeRateUpdatedEvent_basic() external {
+  function test_YieldUpdatedEvent_basic() external {
     // Set a target rate to ensure yield accrual
     vm.startPrank(yManager);
     sgho.setTargetRate(1000, block.timestamp.toUint40()); // 10% annual rate
@@ -1018,7 +1018,7 @@ contract TestSGhoYield is TestSGhoBase {
 
     // Changing the rate checkpoints the index and emits the event
     vm.expectEmit(true, true, true, true, address(sgho));
-    emit IsGho.ExchangeRateUpdated(block.timestamp, emulatedYieldIndex);
+    emit IsGho.YieldUpdated(emulatedYieldIndex, 1000, block.timestamp);
     vm.prank(yManager);
     sgho.setTargetRate(1000, block.timestamp.toUint40());
 

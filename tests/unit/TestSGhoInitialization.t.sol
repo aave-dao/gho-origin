@@ -82,30 +82,20 @@ contract TestSGhoInitialization is TestSGhoBase {
     });
   }
 
-  function test_initialize_emitsCheckpointEvents() external {
-    address impl = address(new sGhoInstance());
+  function test_initialize_emitsYieldUpdated() external {
     vm.warp(block.timestamp + 1 days);
     uint120 initialYieldIndex = (RAY + 1e25).toUint120();
     uint40 initialLastUpdate = (block.timestamp - 1 days).toUint40();
 
-    vm.expectEmit(true, true, true, true);
-    emit IsGho.TargetRateUpdated(1000, initialLastUpdate);
-    vm.expectEmit(true, true, true, true);
-    emit IsGho.ExchangeRateUpdated(initialLastUpdate, initialYieldIndex);
-    new TransparentUpgradeableProxy(
-      impl,
-      Admin,
-      abi.encodeCall(
-        sGhoInstance.initialize,
-        (
-          address(gho),
-          SUPPLY_CAP_UNITS,
-          address(this),
-          initialYieldIndex,
-          initialLastUpdate,
-          uint16(1000)
-        )
-      )
+    vm.recordLogs();
+    sGho newSgho = _deploySGho(initialYieldIndex, initialLastUpdate, 1000);
+
+    Vm.Log[] memory logs = _yieldLogs(address(newSgho));
+    assertEq(logs.length, 1, 'Unexpected number of events');
+    _assertLog(
+      logs[0],
+      IsGho.YieldUpdated.selector,
+      abi.encode(initialYieldIndex, 1000, initialLastUpdate)
     );
   }
 
@@ -200,6 +190,10 @@ contract TestSGhoInitialization is TestSGhoBase {
     assertEq(newSgho.targetRate(), MAX_SAFE_RATE, 'Target rate should be the max rate');
     assertEq(newSgho.yieldIndex(), RAY, 'Yield index mismatch');
     assertEq(newSgho.lastUpdate(), block.timestamp, 'Last update mismatch');
+  }
+
+  function test_getter_RATE_CANCELLER_ROLE() external view {
+    assertEq(sgho.RATE_CANCELLER_ROLE(), keccak256('RATE_CANCELLER_ROLE'), 'Role id mismatch');
   }
 
   function test_revision() external view {
@@ -311,6 +305,55 @@ contract TestSGhoInitialization is TestSGhoBase {
 
   function test_revert_initialize_zeroOwner() external {
     _assertInitializeReverts(address(gho), address(0));
+  }
+
+  function test_revert_initialize_decimalsBelowVault() external {
+    _assertInitializeRevertsWithInvalidDecimals(17);
+  }
+
+  function test_revert_initialize_decimalsAboveVault() external {
+    _assertInitializeRevertsWithInvalidDecimals(19);
+  }
+
+  function test_revert_initialize_ghoWithoutCode() external {
+    address impl = address(new sGhoInstance());
+    vm.expectRevert(Errors.FailedCall.selector);
+    new TransparentUpgradeableProxy(
+      impl,
+      address(this),
+      abi.encodeCall(
+        sGhoInstance.initialize,
+        (
+          makeAddr('ghoWithoutCode'),
+          SUPPLY_CAP_UNITS,
+          address(this),
+          RAY.toUint120(),
+          block.timestamp.toUint40(),
+          uint16(0)
+        )
+      )
+    );
+  }
+
+  function _assertInitializeRevertsWithInvalidDecimals(uint8 tokenDecimals) internal {
+    address token = address(new TestnetERC20('Token', 'TKN', tokenDecimals, address(this)));
+    address impl = address(new sGhoInstance());
+    vm.expectRevert(IsGho.InvalidDecimals.selector);
+    new TransparentUpgradeableProxy(
+      impl,
+      address(this),
+      abi.encodeCall(
+        sGhoInstance.initialize,
+        (
+          token,
+          SUPPLY_CAP_UNITS,
+          address(this),
+          RAY.toUint120(),
+          block.timestamp.toUint40(),
+          uint16(0)
+        )
+      )
+    );
   }
 
   function _assertInitializeReverts(address ghoToken, address owner) internal {

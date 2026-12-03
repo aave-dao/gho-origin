@@ -12,12 +12,12 @@ import {IsGho} from '../../sgho/interfaces/IsGho.sol';
  */
 interface IsGhoSteward {
   /**
-   * @notice Emitted when the `targetRate` is updated.
+   * @notice Emitted when a `targetRate` update is scheduled.
    * @param caller Message sender, who initiated the update
-   * @param targetRate Target rate set in `sGHO`
+   * @param targetRate Target rate scheduled in `sGHO`
    * @param effectiveAt Timestamp at which the target rate takes effect on `sGHO`
    */
-  event TargetRateUpdated(address indexed caller, uint16 targetRate, uint40 effectiveAt);
+  event TargetRateScheduled(address indexed caller, uint16 targetRate, uint40 effectiveAt);
 
   /**
    * @notice Emitted when a scheduled `targetRate` update is cancelled.
@@ -58,21 +58,25 @@ interface IsGhoSteward {
   error InvalidAmount();
 
   /**
-   * @notice Thrown when funding before `MINIMUM_DELAY` has passed since the last funding.
+   * @notice Thrown when an update is made before its minimum delay has passed since the last one.
    */
   error DebounceNotRespected();
+
+  /**
+   * @notice Thrown when a target rate update is scheduled less than `MINIMUM_RATE_DELAY` ahead.
+   */
+  error EffectiveTimestampTooSoon();
+
+  /**
+   * @notice Thrown when an update exceeds its maximum allowed change.
+   */
+  error UpdateNotInRange();
 
   /**
    * @notice Thrown when the funding amount exceeds the maximum funding amount.
    * @param maxFundingAmount The maximum amount of GHO per funding
    */
   error FundingAmountExceeded(uint256 maxFundingAmount);
-
-  /**
-   * @notice Thrown when the funding amount exceeds the funding headroom.
-   * @param headroom The maximum amount of GHO that can be funded now
-   */
-  error FundingHeadroomExceeded(uint256 headroom);
 
   /**
    * @notice Thrown when the aToken or vault does not redeem for GHO, or is `sGHO` itself.
@@ -103,6 +107,7 @@ interface IsGhoSteward {
    * @notice Updates `targetRate` on `sGHO`, effective at `effectiveAt`.
    * @dev Only callable by `RATE_MANAGER_ROLE`.
    * @dev Reverts with `RateUnchanged` if `targetRate` is already the current target rate.
+   * @dev Reverts with `EffectiveTimestampTooSoon` if `effectiveAt` is less than `MINIMUM_RATE_DELAY` ahead.
    * @dev Overwrites a scheduled update that is not yet effective.
    * @param targetRate New annual rate, in basis points
    * @param effectiveAt Timestamp at which the rate takes effect
@@ -121,6 +126,8 @@ interface IsGhoSteward {
    * @dev Only callable by `SUPPLY_CAP_MANAGER_ROLE`.
    * @dev Supply cap is in whole assets (not scaled by decimals).
    * @dev Reverts with `SupplyCapUnchanged` if the supply cap is already set to the given value.
+   * @dev Reverts with `DebounceNotRespected` if called within `MINIMUM_SUPPLY_CAP_DELAY` of the last supply cap update.
+   * @dev Reverts with `UpdateNotInRange` if the change exceeds `MAX_SUPPLY_CAP_PERCENT_CHANGE` of the current supply cap.
    * @param supplyCap_ New `supplyCap` to set.
    */
   function setSupplyCap(uint256 supplyCap_) external;
@@ -129,9 +136,8 @@ interface IsGhoSteward {
    * @notice Sends GHO held by the collector to `sGHO`.
    * @dev Only callable by `FUNDING_MANAGER_ROLE`.
    * @dev This contract needs `FUNDS_ADMIN_ROLE` on the collector.
-   * @dev Reverts with `DebounceNotRespected` if called within `MINIMUM_DELAY` of the last funding.
+   * @dev Reverts with `DebounceNotRespected` if called within `MINIMUM_FUNDING_DELAY` of the last funding.
    * @dev Reverts with `FundingAmountExceeded` if `amount` exceeds the maximum funding amount.
-   * @dev Reverts with `FundingHeadroomExceeded` if `amount` exceeds `getFundingHeadroom`.
    * @param amount Amount of GHO to send
    */
   function fundSGho(uint256 amount) external;
@@ -175,11 +181,9 @@ interface IsGhoSteward {
   function getLastFundingTimestamp() external view returns (uint256);
 
   /**
-   * @notice Returns the maximum amount of GHO that can be funded now.
-   * @dev Calculated as `totalAssets` plus `FUNDING_BUFFER_DURATION` of yield at the current `targetRate`, minus the GHO held by `sGHO`.
-   * @dev The buffer uses simple interest.
+   * @notice Returns the timestamp of the last supply cap update.
    */
-  function getFundingHeadroom() external view returns (uint256);
+  function getLastSupplyCapUpdateTimestamp() external view returns (uint256);
 
   /**
    * @notice Returns the collector funding `sGHO`.
@@ -214,11 +218,20 @@ interface IsGhoSteward {
   /**
    * @notice Returns the minimum delay between two fundings, in seconds.
    */
-  function MINIMUM_DELAY() external view returns (uint256);
+  function MINIMUM_FUNDING_DELAY() external view returns (uint256);
 
   /**
-   * @notice Returns the funding buffer duration, in seconds.
-   * @dev A funding can leave `sGHO` holding up to this duration of yield above `totalAssets`.
+   * @notice Returns the minimum delay between scheduling a target rate update and its effective timestamp, in seconds.
    */
-  function FUNDING_BUFFER_DURATION() external view returns (uint256);
+  function MINIMUM_RATE_DELAY() external view returns (uint256);
+
+  /**
+   * @notice Returns the minimum delay between two supply cap updates, in seconds.
+   */
+  function MINIMUM_SUPPLY_CAP_DELAY() external view returns (uint256);
+
+  /**
+   * @notice Returns the maximum supply cap change per update, relative to the current supply cap, in basis points.
+   */
+  function MAX_SUPPLY_CAP_PERCENT_CHANGE() external view returns (uint256);
 }

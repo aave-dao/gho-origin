@@ -19,22 +19,24 @@ interface IsGho {
   }
 
   /**
-   * @notice Emitted when a target rate update is set or scheduled.
-   * @dev At initialization, `effectiveAt` is the initial checkpoint timestamp.
-   * @param newRate The new target rate.
+   * @notice Emitted when the yield index and the target rate are updated, including at initialization.
+   * @dev A scheduled update takes effect at `timestamp`.
+   * @dev The event is emitted by the first rate update, deposit or withdrawal at or after `timestamp`.
+   * @param yieldIndex The yield index at `timestamp`, expressed in RAY.
+   * @param targetRate The target rate from `timestamp`, in basis points.
+   * @param timestamp The timestamp from which both values apply. It is never in the future.
+   */
+  event YieldUpdated(uint256 yieldIndex, uint256 targetRate, uint256 timestamp);
+
+  /**
+   * @notice Emitted when a target rate update is scheduled.
+   * @param newRate The scheduled target rate, in basis points.
    * @param effectiveAt The timestamp at which the new rate takes effect.
    */
-  event TargetRateUpdated(uint256 newRate, uint256 effectiveAt);
+  event TargetRateScheduled(uint256 newRate, uint256 effectiveAt);
 
   /**
-   * @notice Emitted when the yield index is checkpointed.
-   * @param timestamp The timestamp of the checkpoint, which can be earlier than the block timestamp.
-   * @param currentRate The yield index at the checkpoint, expressed in RAY.
-   */
-  event ExchangeRateUpdated(uint256 timestamp, uint256 currentRate);
-
-  /**
-   * @notice Emitted when a scheduled target rate update is cancelled.
+   * @notice Emitted when a scheduled target rate update is cancelled or replaced.
    * @param rate The cancelled target rate.
    * @param effectiveAt The timestamp at which the cancelled rate would have taken effect.
    */
@@ -60,6 +62,11 @@ interface IsGho {
    * @notice Thrown when the yield accrued since the last checkpoint exceeds the supported range.
    */
   error YieldIndexOverflow();
+
+  /**
+   * @notice Thrown when the underlying asset does not have the same decimals as the vault.
+   */
+  error InvalidDecimals();
 
   /**
    * @notice Thrown when a target rate update is scheduled with an effective timestamp in the past.
@@ -122,7 +129,7 @@ interface IsGho {
 
   /**
    * @notice Cancels the scheduled target rate update.
-   * @dev Only callable by `YIELD_MANAGER_ROLE`.
+   * @dev Only callable by `RATE_CANCELLER_ROLE`.
    * @dev Reverts with `NoPendingTargetRate` if no update is scheduled or it is already effective.
    */
   function cancelPendingTargetRate() external;
@@ -206,4 +213,11 @@ interface IsGho {
    * @return The role identifier.
    */
   function YIELD_MANAGER_ROLE() external view returns (bytes32);
+
+  /**
+   * @notice Returns the identifier of the Rate Canceller role.
+   * @dev This role can cancel a scheduled target rate update.
+   * @return The role identifier.
+   */
+  function RATE_CANCELLER_ROLE() external view returns (bytes32);
 }

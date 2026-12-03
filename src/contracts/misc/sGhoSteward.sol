@@ -5,11 +5,9 @@ import {AccessControl} from 'openzeppelin-contracts/contracts/access/AccessContr
 import {IERC20} from 'openzeppelin-contracts/contracts/token/ERC20/IERC20.sol';
 import {IERC4626} from 'openzeppelin-contracts/contracts/interfaces/IERC4626.sol';
 import {SafeERC20} from 'openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol';
-import {Math} from 'openzeppelin-contracts/contracts/utils/math/Math.sol';
 import {ICollector} from 'aave-v3-origin/contracts/treasury/ICollector.sol';
 import {IPool} from 'aave-v3-origin/contracts/interfaces/IPool.sol';
 import {AToken} from 'aave-v3-origin/contracts/protocol/tokenization/AToken.sol';
-import {MathUtils} from 'aave-v3-origin/contracts/protocol/libraries/math/MathUtils.sol';
 import {PercentageMath} from 'aave-v3-origin/contracts/protocol/libraries/math/PercentageMath.sol';
 import {IsGho} from 'src/contracts/sgho/interfaces/IsGho.sol';
 import {IsGhoSteward} from 'src/contracts/misc/interfaces/IsGhoSteward.sol';
@@ -22,6 +20,7 @@ import {IsGhoSteward} from 'src/contracts/misc/interfaces/IsGhoSteward.sol';
  */
 contract sGhoSteward is AccessControl, IsGhoSteward {
   using SafeERC20 for IERC20;
+  using PercentageMath for uint256;
 
   /// @inheritdoc IsGhoSteward
   bytes32 public constant RATE_MANAGER_ROLE = keccak256('RATE_MANAGER_ROLE');
@@ -33,10 +32,16 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
   bytes32 public constant FUNDING_MANAGER_ROLE = keccak256('FUNDING_MANAGER_ROLE');
 
   /// @inheritdoc IsGhoSteward
-  uint256 public constant MINIMUM_DELAY = 1 days;
+  uint256 public constant MINIMUM_FUNDING_DELAY = 1 days;
 
   /// @inheritdoc IsGhoSteward
-  uint256 public constant FUNDING_BUFFER_DURATION = 90 days;
+  uint256 public constant MINIMUM_RATE_DELAY = 5 days;
+
+  /// @inheritdoc IsGhoSteward
+  uint256 public constant MINIMUM_SUPPLY_CAP_DELAY = 36 hours;
+
+  /// @inheritdoc IsGhoSteward
+  uint256 public constant MAX_SUPPLY_CAP_PERCENT_CHANGE = PercentageMath.PERCENTAGE_FACTOR;
 
   /// @inheritdoc IsGhoSteward
   IsGho public immutable SGHO;
@@ -53,27 +58,19 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
   /// @dev Timestamp of the last funding
   uint256 internal _lastFundingTimestamp;
 
+  /// @dev Timestamp of the last supply cap update
+  uint256 internal _lastSupplyCapUpdateTimestamp;
+
   /**
    * @dev Constructor.
+   * @dev Grants only `DEFAULT_ADMIN_ROLE`. Every other role is granted by the admin afterwards.
    * @param owner Address granted `DEFAULT_ADMIN_ROLE`
-   * @param riskCouncil Address granted every other role
    * @param sGho Address of the sGho contract
    * @param collector Address of the collector funding sGho
    * @param maxFundingAmount Maximum amount of GHO a single funding can send
    */
-  constructor(
-    address owner,
-    address riskCouncil,
-    address sGho,
-    address collector,
-    uint256 maxFundingAmount
-  ) {
-    if (
-      owner == address(0) ||
-      riskCouncil == address(0) ||
-      sGho == address(0) ||
-      collector == address(0)
-    ) {
+  constructor(address owner, address sGho, address collector, uint256 maxFundingAmount) {
+    if (owner == address(0) || sGho == address(0) || collector == address(0)) {
       revert ZeroAddress();
     }
 
@@ -83,11 +80,6 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
     _maxFundingAmount = maxFundingAmount;
 
     _grantRole(DEFAULT_ADMIN_ROLE, owner);
-
-    // Initially all roles except `DEFAULT_ADMIN_ROLE` will be granted to the `riskCouncil`
-    _grantRole(RATE_MANAGER_ROLE, riskCouncil);
-    _grantRole(SUPPLY_CAP_MANAGER_ROLE, riskCouncil);
-    _grantRole(FUNDING_MANAGER_ROLE, riskCouncil);
   }
 
   /// @inheritdoc IsGhoSteward
@@ -98,9 +90,12 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
     if (targetRate == SGHO.targetRate()) {
       revert RateUnchanged();
     }
+    if (effectiveAt < block.timestamp + MINIMUM_RATE_DELAY) {
+      revert EffectiveTimestampTooSoon();
+    }
 
     SGHO.setTargetRate(targetRate, effectiveAt);
-    emit TargetRateUpdated(msg.sender, targetRate, effectiveAt);
+    emit TargetRateScheduled(msg.sender, targetRate, effectiveAt);
   }
 
   /// @inheritdoc IsGhoSteward
@@ -116,6 +111,17 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
     if (currentSupplyCap == supplyCap) {
       revert SupplyCapUnchanged();
     }
+    if (block.timestamp - _lastSupplyCapUpdateTimestamp < MINIMUM_SUPPLY_CAP_DELAY) {
+      revert DebounceNotRespected();
+    }
+    uint256 change = supplyCap > currentSupplyCap
+      ? supplyCap - currentSupplyCap
+      : currentSupplyCap - supplyCap;
+    if (change > currentSupplyCap.percentMul(MAX_SUPPLY_CAP_PERCENT_CHANGE)) {
+      revert UpdateNotInRange();
+    }
+
+    _lastSupplyCapUpdateTimestamp = block.timestamp;
 
     SGHO.setSupplyCap(supplyCap);
     emit SupplyCapUpdated(msg.sender, supplyCap);
@@ -186,25 +192,18 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
   }
 
   /// @inheritdoc IsGhoSteward
-  function getFundingHeadroom() public view returns (uint256) {
-    uint256 totalAssets = IERC4626(address(SGHO)).totalAssets();
-    uint256 buffer = Math.mulDiv(
-      totalAssets,
-      uint256(SGHO.targetRate()) * FUNDING_BUFFER_DURATION,
-      PercentageMath.PERCENTAGE_FACTOR * MathUtils.SECONDS_PER_YEAR
-    );
-    uint256 balance = GHO.balanceOf(address(SGHO));
-    return totalAssets + buffer > balance ? totalAssets + buffer - balance : 0;
+  function getLastSupplyCapUpdateTimestamp() external view returns (uint256) {
+    return _lastSupplyCapUpdateTimestamp;
   }
 
   /**
-   * @dev Validates the funding against the minimum delay, the maximum funding amount and the funding headroom.
+   * @dev Validates the funding against `MINIMUM_FUNDING_DELAY` and the maximum funding amount.
    * @dev Records the funding timestamp.
    * @param amount Amount of GHO to fund
    * @return The GHO held by sGho before the funding
    */
   function _validateFunding(uint256 amount) internal returns (uint256) {
-    if (block.timestamp - _lastFundingTimestamp < MINIMUM_DELAY) {
+    if (block.timestamp - _lastFundingTimestamp < MINIMUM_FUNDING_DELAY) {
       revert DebounceNotRespected();
     }
     if (amount == 0) {
@@ -212,10 +211,6 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
     }
     if (amount > _maxFundingAmount) {
       revert FundingAmountExceeded(_maxFundingAmount);
-    }
-    uint256 headroom = getFundingHeadroom();
-    if (amount > headroom) {
-      revert FundingHeadroomExceeded(headroom);
     }
 
     _lastFundingTimestamp = block.timestamp;

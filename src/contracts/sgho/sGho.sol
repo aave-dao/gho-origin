@@ -43,7 +43,7 @@ abstract contract sGho is
   /// @dev supplyCap The maximum total assets allowed in the vault, expressed in whole assets (not scaled by decimals).
   /// @dev pendingRateEffectiveAt The timestamp at which the scheduled update takes effect, zero if there is none.
   /// @dev pendingTargetRate The scheduled target rate, expressed in basis points.
-  /// @custom:storage-location erc7201:gho.storage.sGHO
+  /// @custom:storage-location erc7201:gho.storage.sGho
   struct sGhoStorage {
     uint120 yieldIndex;
     uint40 lastUpdate;
@@ -80,8 +80,12 @@ abstract contract sGho is
   /// @inheritdoc IsGho
   bytes32 public constant YIELD_MANAGER_ROLE = keccak256('YIELD_MANAGER_ROLE');
 
+  /// @inheritdoc IsGho
+  bytes32 public constant RATE_CANCELLER_ROLE = keccak256('RATE_CANCELLER_ROLE');
+
   /**
    * @dev Initializes the vault state. Must be called within an initializer or reinitializer.
+   * @dev Reverts with `InvalidDecimals` if the GHO token does not have the same decimals as the vault.
    * @dev Reverts if the initial yield index is below RAY or the initial checkpoint timestamp is in the future.
    * @param gho Address of the underlying GHO token.
    * @param initialSupplyCap The supply cap for the vault, in whole assets.
@@ -99,6 +103,7 @@ abstract contract sGho is
     uint16 initialTargetRate
   ) internal onlyInitializing {
     if (gho == address(0) || owner == address(0)) revert ZeroAddressNotAllowed();
+    if (IERC20Metadata(gho).decimals() != decimals()) revert InvalidDecimals();
 
     __ERC20_init('sGho', 'sGho');
     __ERC4626_init(IERC20(gho));
@@ -120,8 +125,7 @@ abstract contract sGho is
 
     _getSGhoStorage().supplyCap = initialSupplyCap;
     _setCheckpoint(initialYieldIndex, initialLastUpdate, initialTargetRate);
-    emit TargetRateUpdated(initialTargetRate, initialLastUpdate);
-    emit ExchangeRateUpdated(initialLastUpdate, initialYieldIndex);
+    emit YieldUpdated(initialYieldIndex, initialTargetRate, initialLastUpdate);
   }
 
   /// @inheritdoc IsGho
@@ -165,35 +169,27 @@ abstract contract sGho is
     }
 
     _applyPendingTargetRate();
-    emit TargetRateUpdated(newRate, effectiveAt);
 
     sGhoStorage storage $ = _getSGhoStorage();
-    if (effectiveAt == block.timestamp) {
-      // Checkpoint the index with the old rate before changing it
-      uint120 newYieldIndex = _getCurrentYieldIndex();
-      bool alreadyCheckpointed = $.lastUpdate == block.timestamp;
-      _setCheckpoint(newYieldIndex, block.timestamp.toUint40(), newRate);
-      if (!alreadyCheckpointed) {
-        emit ExchangeRateUpdated(block.timestamp, newYieldIndex);
-      }
-    } else {
-      $.pendingRateEffectiveAt = effectiveAt;
-      $.pendingTargetRate = newRate;
+    if ($.pendingRateEffectiveAt != 0) {
+      _cancelPendingTargetRate();
     }
+
+    $.pendingRateEffectiveAt = effectiveAt;
+    $.pendingTargetRate = newRate;
+    emit TargetRateScheduled(newRate, effectiveAt);
+
+    _applyPendingTargetRate();
   }
 
   /// @inheritdoc IsGho
-  function cancelPendingTargetRate() external onlyRole(YIELD_MANAGER_ROLE) {
-    sGhoStorage storage $ = _getSGhoStorage();
-    uint40 effectiveAt = $.pendingRateEffectiveAt;
+  function cancelPendingTargetRate() external onlyRole(RATE_CANCELLER_ROLE) {
+    uint40 effectiveAt = _getSGhoStorage().pendingRateEffectiveAt;
     if (effectiveAt == 0 || block.timestamp >= effectiveAt) {
       revert NoPendingTargetRate();
     }
 
-    uint16 rate = $.pendingTargetRate;
-    $.pendingRateEffectiveAt = 0;
-    $.pendingTargetRate = 0;
-    emit PendingTargetRateCancelled(rate, effectiveAt);
+    _cancelPendingTargetRate();
   }
 
   /// @inheritdoc IsGho
@@ -355,7 +351,19 @@ abstract contract sGho is
     if (!pendingDue) return;
 
     _setCheckpoint(index, timestamp, rate);
-    emit ExchangeRateUpdated(timestamp, index);
+    emit YieldUpdated(index, rate, timestamp);
+  }
+
+  /**
+   * @dev Clears the scheduled update.
+   */
+  function _cancelPendingTargetRate() internal {
+    sGhoStorage storage $ = _getSGhoStorage();
+    uint40 effectiveAt = $.pendingRateEffectiveAt;
+    uint16 rate = $.pendingTargetRate;
+    $.pendingRateEffectiveAt = 0;
+    $.pendingTargetRate = 0;
+    emit PendingTargetRateCancelled(rate, effectiveAt);
   }
 
   /**

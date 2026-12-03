@@ -24,13 +24,24 @@ sGHO can run on several chains with an identical yield index, as long as every c
 
 `supplyCap` is in whole assets (not scaled by decimals), stored as `uint40`. `maxDeposit` and `maxMint` stop at the cap.
 
+## Events
+
+| Event                        | Emitted when                                                                 |
+| :--------------------------- | :--------------------------------------------------------------------------- |
+| `TargetRateScheduled`        | `setTargetRate` is called, including with `effectiveAt == now`               |
+| `YieldUpdated`               | The yield index and the target rate are updated, including at initialization |
+| `PendingTargetRateCancelled` | A scheduled update is cancelled or replaced by a new one                     |
+
+A scheduled update takes effect at `effectiveAt`. `YieldUpdated` is emitted by the first rate update, deposit or withdrawal at or after `effectiveAt`. It carries `effectiveAt`, not the block timestamp.
+
 ## Roles
 
-| Role                  | Can                                                                          |
-| :-------------------- | :--------------------------------------------------------------------------- |
-| `PAUSE_GUARDIAN_ROLE` | Pause and unpause deposits, withdrawals and transfers                        |
-| `TOKEN_RESCUER_ROLE`  | Rescue tokens sent to the vault by mistake, except GHO                       |
-| `YIELD_MANAGER_ROLE`  | Set or schedule the target rate, cancel a scheduled rate, set the supply cap |
+| Role                  | Can                                                    |
+| :-------------------- | :----------------------------------------------------- |
+| `PAUSE_GUARDIAN_ROLE` | Pause and unpause deposits, withdrawals and transfers  |
+| `TOKEN_RESCUER_ROLE`  | Rescue tokens sent to the vault by mistake, except GHO |
+| `YIELD_MANAGER_ROLE`  | Set or schedule the target rate, set the supply cap    |
+| `RATE_CANCELLER_ROLE` | Cancel a scheduled target rate update                  |
 
 ## Integrator notes
 

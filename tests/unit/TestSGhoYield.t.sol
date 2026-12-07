@@ -840,6 +840,7 @@ contract TestSGhoYield is TestSGhoBase {
       'Should be at supply cap after depositing maxDeposit amount'
     );
     assertLe(supplyAfter * index, SUPPLY_CAP * RAY, 'supply cap exceeded');
+    assertGt(supplyAfter * index + index + RAY, SUPPLY_CAP * RAY, 'maxDeposit not maximal');
   }
 
   // ========================================

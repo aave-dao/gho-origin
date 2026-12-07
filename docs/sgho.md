@@ -12,7 +12,7 @@ sGHO is an [ERC-4626](https://eips.ethereum.org/EIPS/eip-4626) vault over GHO. I
 
 ## Supply cap
 
-`supplyCap` is in whole assets (not scaled by decimals), stored as `uint40`. `maxDeposit` and `maxMint` stop at the cap.
+`supplyCap` is in whole assets (not scaled by decimals), stored as `uint40`. `maxDeposit` and `maxMint` stop at the cap, with the current assets rounded up.
 
 ## Roles
 

@@ -213,7 +213,7 @@ abstract contract sGho is
     }
 
     uint256 cap = uint256(_getSGhoStorage().supplyCap) * 10 ** decimals();
-    uint256 currentAssets = totalAssets();
+    uint256 currentAssets = _convertToAssets(totalSupply(), Math.Rounding.Ceil);
     return currentAssets >= cap ? 0 : cap - currentAssets;
   }
 

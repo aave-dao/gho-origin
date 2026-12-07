@@ -601,6 +601,7 @@ contract TestSGhoERC4626 is TestSGhoBase {
     assertEq(userGhoBefore - gho.balanceOf(user2), expectedMaxDeposit, 'GHO pulled');
     assertEq(gho.balanceOf(address(sgho)) - vaultGhoBefore, expectedMaxDeposit, 'GHO received');
     assertLe(sgho.totalSupply() * index, 200 ether * RAY, 'supply cap exceeded');
+    assertGt(sgho.totalSupply() * index + index + RAY, 200 ether * RAY, 'maxDeposit not maximal');
   }
 
   function test_4626_deposit_maxDeposit_withinCap(uint256 depositAmount, uint256 elapsed) external {
@@ -619,6 +620,7 @@ contract TestSGhoERC4626 is TestSGhoBase {
 
     assertEq(shares, (expectedMaxDeposit * RAY) / index, 'shares returned');
     assertLe(sgho.totalSupply() * index, SUPPLY_CAP * RAY, 'supply cap exceeded');
+    assertGt(sgho.totalSupply() * index + index + RAY, SUPPLY_CAP * RAY, 'maxDeposit not maximal');
   }
 
   function test_4626_maxRedeem_limitedByVaultBalance() external {

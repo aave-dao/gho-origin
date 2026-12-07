@@ -22,7 +22,7 @@ sGHO can run on several chains with an identical yield index, as long as every c
 
 ## Supply cap
 
-`supplyCap` is in whole assets (not scaled by decimals), stored as `uint40`. `maxDeposit` and `maxMint` stop at the cap.
+`supplyCap` is in whole assets (not scaled by decimals), stored as `uint40`. `maxDeposit` and `maxMint` stop at the cap, with the current assets rounded up.
 
 ## Events
 

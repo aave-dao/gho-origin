@@ -530,7 +530,7 @@ contract TestSGhoERC4626 is TestSGhoBase {
     sgho.setSupplyCap(200);
 
     uint256 index = _indexAfterOneYear();
-    uint256 remaining = 200 ether - (100 ether * index) / RAY;
+    uint256 remaining = 200 ether - (100 ether * index + RAY - 1) / RAY;
     uint256 expectedMaxMint = (remaining * RAY) / index;
     assertTrue((remaining * RAY) % index != 0, 'rounding has no effect');
     assertEq(sgho.maxMint(user2), expectedMaxMint, 'maxMint must round down');
@@ -550,6 +550,75 @@ contract TestSGhoERC4626 is TestSGhoBase {
     sgho.mint(expectedMaxMint, user2);
     assertEq(sgho.balanceOf(user2), expectedMaxMint, 'maxMint not mintable');
     assertLe(sgho.totalAssets(), 200 ether, 'supply cap exceeded');
+  }
+
+  function test_4626_maxDeposit_roundsAssetsUp() external {
+    vm.prank(user1);
+    sgho.deposit(100 ether, user1);
+    vm.warp(block.timestamp + 365 days);
+    vm.prank(yManager);
+    sgho.setSupplyCap(200);
+
+    uint256 index = _indexAfterOneYear();
+    uint256 currentAssets = (100 ether * index + RAY - 1) / RAY;
+    assertTrue((100 ether * index) % RAY != 0, 'rounding has no effect');
+
+    assertEq(sgho.maxDeposit(user2), 200 ether - currentAssets, 'maxDeposit must round assets up');
+    assertEq(sgho.totalAssets(), currentAssets - 1, 'totalAssets must round down');
+  }
+
+  function test_4626_deposit_exactlyMaxDeposit() external {
+    vm.prank(user1);
+    sgho.deposit(100 ether, user1);
+    vm.warp(block.timestamp + 365 days);
+    vm.prank(yManager);
+    sgho.setSupplyCap(200);
+
+    uint256 index = _indexAfterOneYear();
+    uint256 expectedMaxDeposit = 200 ether - (100 ether * index + RAY - 1) / RAY;
+    uint256 expectedShares = (expectedMaxDeposit * RAY) / index;
+    assertEq(sgho.maxDeposit(user2), expectedMaxDeposit, 'maxDeposit must round assets up');
+
+    vm.expectRevert(
+      abi.encodeWithSelector(
+        ERC4626.ERC4626ExceededMaxDeposit.selector,
+        user2,
+        expectedMaxDeposit + 1,
+        expectedMaxDeposit
+      )
+    );
+    vm.prank(user2);
+    sgho.deposit(expectedMaxDeposit + 1, user2);
+
+    uint256 userGhoBefore = gho.balanceOf(user2);
+    uint256 vaultGhoBefore = gho.balanceOf(address(sgho));
+    vm.prank(user2);
+    uint256 shares = sgho.deposit(expectedMaxDeposit, user2);
+
+    assertEq(shares, expectedShares, 'shares returned');
+    assertEq(sgho.balanceOf(user2), expectedShares, 'shares minted');
+    assertEq(sgho.balanceOf(user1), 100 ether, 'other shares changed');
+    assertEq(userGhoBefore - gho.balanceOf(user2), expectedMaxDeposit, 'GHO pulled');
+    assertEq(gho.balanceOf(address(sgho)) - vaultGhoBefore, expectedMaxDeposit, 'GHO received');
+    assertLe(sgho.totalSupply() * index, 200 ether * RAY, 'supply cap exceeded');
+  }
+
+  function test_4626_deposit_maxDeposit_withinCap(uint256 depositAmount, uint256 elapsed) external {
+    depositAmount = bound(depositAmount, 1 ether, 100_000 ether);
+    elapsed = bound(elapsed, 1, 365 days);
+    vm.prank(user1);
+    sgho.deposit(depositAmount, user1);
+    vm.warp(block.timestamp + elapsed);
+
+    uint256 index = _emulateYieldIndex(RAY, 1000, elapsed);
+    uint256 expectedMaxDeposit = SUPPLY_CAP - (depositAmount * index + RAY - 1) / RAY;
+    assertEq(sgho.maxDeposit(user2), expectedMaxDeposit, 'maxDeposit must round assets up');
+
+    vm.prank(user2);
+    uint256 shares = sgho.deposit(expectedMaxDeposit, user2);
+
+    assertEq(shares, (expectedMaxDeposit * RAY) / index, 'shares returned');
+    assertLe(sgho.totalSupply() * index, SUPPLY_CAP * RAY, 'supply cap exceeded');
   }
 
   function test_4626_maxRedeem_limitedByVaultBalance() external {

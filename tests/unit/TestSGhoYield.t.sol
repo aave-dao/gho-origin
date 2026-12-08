@@ -815,10 +815,12 @@ contract TestSGhoYield is TestSGhoBase {
       'Total assets should increase due to yield despite withdrawal'
     );
 
-    // The new maxDeposit should be accurate after the yield update
+    // The new maxDeposit should be accurate after the yield update, with current assets rounded up
+    uint256 index = _emulateYieldIndex(RAY, 1000, 30 days);
+    uint256 supplyBefore = sgho.totalSupply();
     assertEq(
       maxDepositAfter,
-      SUPPLY_CAP - totalAssetsAfter,
+      SUPPLY_CAP - (supplyBefore * index + RAY - 1) / RAY,
       'maxDeposit should be accurate after yield update'
     );
 
@@ -829,12 +831,16 @@ contract TestSGhoYield is TestSGhoBase {
     sgho.deposit(maxDepositAfter, user2);
     vm.stopPrank();
 
-    // Should now be at supply cap
+    // Should now be at supply cap, less the rounding of the minted shares
+    uint256 supplyAfter = supplyBefore + (maxDepositAfter * RAY) / index;
+    assertEq(sgho.totalSupply(), supplyAfter, 'shares minted');
     assertEq(
       sgho.totalAssets(),
-      SUPPLY_CAP,
+      (supplyAfter * index) / RAY,
       'Should be at supply cap after depositing maxDeposit amount'
     );
+    assertLe(supplyAfter * index, SUPPLY_CAP * RAY, 'supply cap exceeded');
+    assertGt(supplyAfter * index + index + RAY, SUPPLY_CAP * RAY, 'maxDeposit not maximal');
   }
 
   // ========================================

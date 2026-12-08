@@ -1,7 +1,7 @@
 // The last recorded update cannot be in the future.
 // Both the current rate and any scheduled rate stay within the vault's limit.
 // A scheduled rate starts after the last update. With no change scheduled, the stored pending rate is zero.
-// The stored share price is either zero or at least one GHO per share.
+// An initialized vault's stored share price is at least one GHO per share. Before initialization it is zero.
 // At a fixed timestamp, an entry cannot take the value of outstanding shares over the supply cap.
 
 import "../../gsm/specs/shared/mulDiv_summaries.spec";
@@ -19,6 +19,8 @@ methods {
     function storedPendingRateEffectiveAt() external returns (uint40) envfree;
     // Read the rate stored for the pending change.
     function storedPendingTargetRate() external returns (uint16) envfree;
+    function initializedVersion() external returns (uint64) envfree;
+    function SGHO_REVISION() external returns (uint64) envfree;
     function supplyCap() external returns (uint256) envfree;
     function totalSupply() external returns (uint256) envfree;
 
@@ -73,14 +75,15 @@ invariant pendingScheduleConsistent()
         }
     }
 
-/// The stored index is either zero, as in a fresh proxy, or at least RAY.
+/// An initialized vault stores an index of at least RAY. Before initialization the index is zero.
+/// "Initialized" means version SGHO_REVISION: the constructor sets the maximum version while the index is still zero.
 invariant yieldIndexAtLeastRay()
-    storedYieldIndex() == 0 || storedYieldIndex() >= RAY()
+    initializedVersion() == SGHO_REVISION() ? storedYieldIndex() >= RAY() : storedYieldIndex() == 0
     filtered { f -> !f.isPure }
 
-// Value all outstanding shares at the live index, using the vault's floor-to-wei convention.
+// Value all outstanding shares at the live index, scaled by RAY and not rounded.
 function outstandingAssets(env e) returns mathint {
-    return (totalSupply() * currentYieldIndex(e)) / RAY();
+    return totalSupply() * currentYieldIndex(e);
 }
 
 /// An entry that starts within the cap must finish within it. Above the cap, only a zero-size entry may succeed.
@@ -90,7 +93,7 @@ filtered {
       || f.selector == sig:mint(uint256,address).selector
       || f.selector == sig:depositWithPermit(uint256,address,uint256,IsGho.SignatureParams).selector
 } {
-    mathint cap = supplyCap() * 10 ^ 18;
+    mathint cap = supplyCap() * 10 ^ 18 * RAY();
     mathint before = outstandingAssets(e);
 
     if (f.selector == sig:deposit(uint256,address).selector) {

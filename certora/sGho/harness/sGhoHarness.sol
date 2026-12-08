@@ -38,4 +38,16 @@ contract sGhoHarness is sGhoInstance {
   ) external pure returns (uint120) {
     return _accrueYieldIndex(index, rateBps, start, end);
   }
+
+  function calculateCompoundedInterest(
+    uint256 rate,
+    uint40 start,
+    uint256 end
+  ) external pure returns (uint256) {
+    return _calculateCompoundedInterest(rate, start, end);
+  }
+
+  function initializedVersion() external view returns (uint64) {
+    return _getInitializedVersion();
+  }
 }

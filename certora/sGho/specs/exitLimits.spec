@@ -1,5 +1,6 @@
 // maxWithdraw is the lower of the owner's value (rounded down) and the vault's GHO.
 // maxRedeem is the lower of the owner's shares and the shares the vault's GHO covers. A zero price gives zero.
+// A paused vault quotes zero and reverts every deposit, mint, withdrawal and redemption.
 
 // Use the shared model for multiplication and division with rounding.
 import "../../gsm/specs/shared/mulDiv_summaries.spec";
@@ -23,6 +24,10 @@ methods {
     function _.balanceOf(address) external => DISPATCHER(false);
     // Run the matching token's transfer when the vault pays an exit.
     function _.transfer(address, uint256) external => DISPATCHER(false);
+    // Run the matching token's transferFrom when the vault pulls a deposit.
+    function _.transferFrom(address, address, uint256) external => DISPATCHER(false);
+    // Run the matching token's permit when depositWithPermit signs the approval.
+    function _.permit(address, address, uint256, uint256, uint8, bytes32, bytes32) external => DISPATCHER(false);
 
     // Use the same interest model for the quote and the exit.
     function sGho._accrueYieldIndex(uint120 index, uint16 rate, uint40 fromTime, uint256 toTime)
@@ -127,4 +132,51 @@ rule quotedRedemptionSucceeds(env e, address receiver, address owner, uint256 sh
     redeem@withrevert(e, shares, receiver, owner);
     
     assert !lastReverted, "a redemption within the quoted limit must succeed";
+}
+
+// Call the quote getter that f selects.
+function pausedQuote(method f, env e, address account) returns uint256 {
+    if (f.selector == sig:maxDeposit(address).selector) {
+        return maxDeposit(e, account);
+    } else if (f.selector == sig:maxMint(address).selector) {
+        return maxMint(e, account);
+    } else if (f.selector == sig:maxWithdraw(address).selector) {
+        return maxWithdraw(e, account);
+    }
+    return maxRedeem(e, account);
+}
+
+/// A paused vault quotes zero for every entry and exit, without reverting.
+rule pausedVaultQuotesZero(method f, env e, address account) filtered {
+    f -> f.selector == sig:maxDeposit(address).selector
+      || f.selector == sig:maxMint(address).selector
+      || f.selector == sig:maxWithdraw(address).selector
+      || f.selector == sig:maxRedeem(address).selector
+} {
+    require paused();
+    require e.msg.value == 0, "the quote getters are not payable";
+    
+    // Exclude the accrual-overflow state, where maxMint reads the index and reverts while paused.
+    // That state needs decades at the maximum rate without a checkpoint, and every conversion reverts in it too.
+    currentYieldIndex(e);
+
+    uint256 quote = pausedQuote@withrevert(f, e, account);
+
+    assert !lastReverted, "a paused vault must return a quote";
+    assert quote == 0, "a paused vault must quote zero";
+}
+
+/// A paused vault rejects every deposit, with or without permit, mint, withdrawal and redemption.
+rule pausedVaultBlocksEntriesAndExits(method f, env e, calldataarg args) filtered {
+    f -> f.selector == sig:deposit(uint256, address).selector
+      || f.selector == sig:depositWithPermit(uint256, address, uint256, IsGho.SignatureParams).selector
+      || f.selector == sig:mint(uint256, address).selector
+      || f.selector == sig:withdraw(uint256, address, address).selector
+      || f.selector == sig:redeem(uint256, address, address).selector
+} {
+    require paused();
+
+    f@withrevert(e, args);
+
+    assert lastReverted, "a paused vault must revert";
 }

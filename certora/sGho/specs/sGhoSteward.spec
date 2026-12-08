@@ -1,13 +1,15 @@
 // A compromised steward role is limited by delays and bounds.
 // A rate update starts at least MINIMUM_RATE_DELAY later, and the current rate does not change in the call.
-// A supply cap update changes the cap by at most 100%, once per MINIMUM_SUPPLY_CAP_DELAY.
-// A funding sends at most maxFundingAmount, once per MINIMUM_FUNDING_DELAY, and leaves no source token on the steward.
+// A supply cap update changes the cap by at most MAX_SUPPLY_CAP_PERCENT_CHANGE, up or down, once per MINIMUM_SUPPLY_CAP_DELAY.
+// Funding caps the requested amount, enforces MINIMUM_FUNDING_DELAY, and leaves no source tokens on the steward.
+// sGho gains at least the requested GHO on every route and exactly that amount on fundSGho.
 // Each entrypoint reverts for a sender without its role, and only the admin path moves maxFundingAmount.
 // A zero funding, an unchanged rate or cap, and an invalid funding source revert.
 
 using sGhoHarness as sgho;
 using DummyERC20A as gho;
 using DummyERC20B as token;
+using CollectorMock as collector;
 
 methods {
     function getMaxFundingAmount() external returns (uint256) envfree;
@@ -16,6 +18,7 @@ methods {
     function MINIMUM_RATE_DELAY() external returns (uint256) envfree;
     function MINIMUM_SUPPLY_CAP_DELAY() external returns (uint256) envfree;
     function MINIMUM_FUNDING_DELAY() external returns (uint256) envfree;
+    function MAX_SUPPLY_CAP_PERCENT_CHANGE() external returns (uint256) envfree;
     function COLLECTOR() external returns (address) envfree;
     function hasRole(bytes32, address) external returns (bool) envfree;
     function DEFAULT_ADMIN_ROLE() external returns (bytes32) envfree;
@@ -39,7 +42,7 @@ methods {
     function _.previewWithdraw(uint256) external => NONDET;
     // The vault is DummyERC20B in fundingRespectsLimits, which has no withdraw, so the call would always revert.
     function _.withdraw(uint256, address, address) external => HAVOC_ECF;
-    // Collector, Pool and vault calls can move any token balance, but they do not call back into the steward.
+    // Pool and vault calls can move any token balance, but they do not call back into the steward.
     unresolved external in _._ => DISPATCH [] default HAVOC_ECF;
 
     function _.balanceOf(address) external => DISPATCHER(true);
@@ -94,26 +97,31 @@ rule rateChangeIsDelayed(env e, uint16 rate, uint40 effectiveAt) {
     assert sgho.targetRate(e) == rateBefore, "the steward changed the current rate at once";
 }
 
-/// A steward supply cap update changes the cap by at most 100%, and only after MINIMUM_SUPPLY_CAP_DELAY.
+/// A steward supply cap update changes the cap, up or down, by at most MAX_SUPPLY_CAP_PERCENT_CHANGE,
+/// and only after MINIMUM_SUPPLY_CAP_DELAY.
 rule supplyCapChangeIsBounded(env e, uint256 cap) {
     mathint capBefore = sgho.supplyCap();
     mathint lastUpdate = getLastSupplyCapUpdateTimestamp();
 
     setSupplyCap(e, cap);
 
+    mathint change = cap > capBefore ? cap - capBefore : capBefore - cap;
     assert sgho.supplyCap() == cap, "sGho did not store the new cap";
-    assert cap <= 2 * capBefore, "the cap changed by more than 100%";
+    // PERCENTAGE_FACTOR is 10^4, and percentMul rounds half up, so the bound allows half a unit more.
+    assert 10^4 * change <= capBefore * MAX_SUPPLY_CAP_PERCENT_CHANGE() + 10^4 / 2,"the cap changed by more than MAX_SUPPLY_CAP_PERCENT_CHANGE";
     assert e.block.timestamp - lastUpdate >= MINIMUM_SUPPLY_CAP_DELAY(), "the cap changed before the minimum delay";
     assert getLastSupplyCapUpdateTimestamp() == e.block.timestamp, "the update time was not recorded";
 }
 
 /// Each funding route sends at most maxFundingAmount, only after MINIMUM_FUNDING_DELAY,
 /// gives sGho at least the amount, and returns all of the source token to the collector.
+/// fundSGho moves exactly the amount from the collector to sGho.
 rule fundingRespectsLimits(method f, env e, uint256 amount) filtered { f -> isFunding(f) } {
-    require COLLECTOR() != currentContract, "the collector is a separate contract";
     mathint maxAmount = getMaxFundingAmount();
     mathint lastFunding = getLastFundingTimestamp();
     mathint sGhoBalance = gho.balanceOf(sgho);
+    mathint collectorGho = gho.balanceOf(collector);
+    mathint stewardGho = gho.balanceOf(currentContract);
 
     // The aToken and the vault are plain ERC20 tokens here, so a leftover can be read and is not a GHO balance.
     if (f.selector == sig:fundSGho(uint256).selector) {
@@ -132,6 +140,11 @@ rule fundingRespectsLimits(method f, env e, uint256 amount) filtered { f -> isFu
     assert e.block.timestamp - lastFunding >= MINIMUM_FUNDING_DELAY(), "a funding came before the minimum delay";
     assert getLastFundingTimestamp() == e.block.timestamp, "the funding time was not recorded";
     assert gho.balanceOf(sgho) >= sGhoBalance + amount, "sGho received less than the amount";
+    // Only fundSGho has no havoced call after the collector transfer, so only it can be checked exactly.
+    // GHO donated to the steward before the call goes back to the collector.
+    assert f.selector == sig:fundSGho(uint256).selector =>
+        gho.balanceOf(collector) == collectorGho - amount + stewardGho && gho.balanceOf(sgho) == sGhoBalance + amount,
+        "the collector did not send exactly the amount";
     assert leftover == 0, "source tokens stayed on the steward";
 }
 
@@ -172,6 +185,13 @@ rule unchangedRateReverts(env e, uint40 effectiveAt) {
     assert lastReverted, "the steward scheduled the current rate";
 }
 
+/// Setting the current supply cap again reverts.
+rule unchangedSupplyCapReverts(env e) {
+    uint256 currentCap = sgho.supplyCap();
+    setSupplyCap@withrevert(e, currentCap);
+    assert lastReverted, "the steward set the current supply cap again";
+}
+
 // Calling setMaxFundingAmount stores the new value.
 rule setMaxFundingAmountStoresValue(env e, uint256 newMax) {
     
@@ -193,7 +213,9 @@ rule invalidFundingSourceReverts(env e, address vault, address aToken, uint256 a
     assert lastReverted, "a funding from an invalid source succeeded";
 }
 
-// Calling an entrypoint moves only its parameter.
+/// Across successful non-funding calls, only setSupplyCap can change sGho's supply cap.
+/// Only setTargetRate or cancelTargetRate can change the stored pending schedule.
+/// The current rate at the call timestamp stays unchanged.
 rule entrypointMovesOnlyItsParameter(method f, env e, calldataarg args)
     filtered { f -> !f.isView && !isFunding(f) } 
 {

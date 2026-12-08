@@ -2,6 +2,7 @@
 // Cancelling a new rate before it starts preserves both the later price and whether it can be read.
 // No call drops an effective update: the rate in force changes only when setTargetRate takes effect in the same block.
 // cancelPendingTargetRate reverts only without the role, without an update still pending, or with ETH attached.
+// Scheduling the same rate and effective time at two different times gives the same index at any later time.
 
 methods {
 
@@ -112,4 +113,32 @@ rule cancelRevertsOnlyWithoutRoleOrPending(env e) {
     cancelPendingTargetRate@withrevert(e);
 
     assert lastReverted <=> (!authorized || !stillPending || e.msg.value != 0), "the cancel reverted for an authorized caller with an update still pending, or succeeded without one";
+}
+
+/// Scheduling the same rate and effective time at two different times gives the same index at any later time.
+/// Holds when the older scheduled change is due on every chain or on none when the new one arrives.
+/// Not covered: an older change that becomes due between the two calls. 
+rule scheduleTimeDoesNotChangeIndex(env early, env late, env reader, uint16 rate, uint40 effectiveAt) {
+    require early.block.timestamp <= late.block.timestamp, "the first call is the earlier one";
+    require late.block.timestamp <= reader.block.timestamp, "the index is read after both calls";
+
+    // An older scheduled change that falls between the two calls is cancelled by one and applied by the other.
+    uint40 olderEffectiveAt = storedPendingRateEffectiveAt();
+    require olderEffectiveAt <= early.block.timestamp || olderEffectiveAt > late.block.timestamp, "an older scheduled change is due at both calls or at neither";
+    
+    // Save the state before the early call.
+    storage init = lastStorage;
+
+    // Call the early setTargetRate.
+    setTargetRate(early, rate, effectiveAt);
+    uint256 earlyIndex = currentYieldIndex@withrevert(reader);
+    bool earlyReverted = lastReverted;
+    
+    // Call the late setTargetRate.
+    setTargetRate(late, rate, effectiveAt) at init;
+    uint256 lateIndex = currentYieldIndex@withrevert(reader);
+    
+    // Check that the index is unchanged.
+    assert lastReverted == earlyReverted, "the call time changed whether the index can be read";
+    assert !earlyReverted => lateIndex == earlyIndex, "the call time changed the index";
 }

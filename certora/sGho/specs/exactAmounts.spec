@@ -1,6 +1,8 @@
 // When rescue recipients cannot call back, only withdrawals and redemptions can reduce the vault's GHO balance.
-// Withdrawals burn the fewest shares that cover the requested GHO.
-// Redemptions burn the requested shares and round the GHO payout down.
+// Deposits take the requested GHO from the caller and round the minted shares down.
+// Mints mint the requested shares and round the GHO taken from the caller up.
+// Withdrawals burn the fewest shares that cover the requested GHO and pay the receiver exactly that GHO.
+// Redemptions burn the requested shares and pay the receiver their value rounded down.
 
 // Use the shared model for multiplication and division with rounding.
 import "../../gsm/specs/shared/mulDiv_summaries.spec";
@@ -59,6 +61,54 @@ rule vaultBalanceTransitions(method f, env e, calldataarg args) filtered { f -> 
          f.selector == sig:redeem(uint256,address,address).selector), "only withdraw or redeem may lower the vault's GHO balance";
 }
 
+/// A deposit takes the requested GHO from the caller and mints the most shares that it covers.
+rule depositMintsExactShares(env e, uint256 assets, address receiver) {
+    require asset() == gho;
+
+    mathint index = currentYieldIndex(e);
+    // asset() == gho means initialized: yieldIndexAtLeastRay (invariant.spec) and accrualNeverLowersIndex (accrualScaling.spec) keep the index at least RAY.
+    require index > 0;
+    mathint receiverShares = balanceOf(receiver);
+    mathint supply = totalSupply();
+    // The receiver's balance is part of total supply, so minting to it cannot overflow it.
+    require receiverShares <= supply;
+    mathint callerGho = gho.balanceOf(e.msg.sender);
+    // Two distinct GHO balances sum to at most the total supply, so a transfer between them cannot overflow.
+    require e.msg.sender != currentContract => callerGho + gho.balanceOf(currentContract) <= max_uint256;
+
+    mathint shares = deposit(e, assets, receiver);
+
+    // Check that the shares are the most that the assets cover.
+    assert shares * index <= assets * RAY() && assets * RAY() < (shares + 1) * index, "deposit mints the assets' value rounded down";
+    // Check that the receiver gets exactly the minted shares.
+    assert balanceOf(receiver) == receiverShares + shares && totalSupply() == supply + shares, "the receiver's shares are minted";
+    // Check that the caller pays exactly the requested GHO.
+    assert gho.balanceOf(e.msg.sender) == callerGho - (e.msg.sender == currentContract ? 0 : assets), "the caller pays the requested GHO";
+}
+
+/// A mint mints the requested shares to the receiver and takes their value rounded up from the caller.
+rule mintMintsExactShares(env e, uint256 shares, address receiver) {
+    require asset() == gho;
+
+    mathint index = currentYieldIndex(e);
+    mathint receiverShares = balanceOf(receiver);
+    mathint supply = totalSupply();
+    // The receiver's balance is part of total supply, so minting to it cannot overflow it.
+    require receiverShares <= supply;
+    mathint callerGho = gho.balanceOf(e.msg.sender);
+    // Two distinct GHO balances sum to at most the total supply, so a transfer between them cannot overflow.
+    require e.msg.sender != currentContract => callerGho + gho.balanceOf(currentContract) <= max_uint256;
+
+    mathint assets = mint(e, shares, receiver);
+
+    // Check that the assets are the value of the shares rounded up.
+    assert shares * index <= assets * RAY() && (assets == 0 || (assets - 1) * RAY() < shares * index), "mint charges the shares' value rounded up";
+    // Check that the receiver gets exactly the requested shares.
+    assert balanceOf(receiver) == receiverShares + shares && totalSupply() == supply + shares, "the receiver's shares are minted";
+    // Check that the caller pays exactly the charged GHO.
+    assert gho.balanceOf(e.msg.sender) == callerGho - (e.msg.sender == currentContract ? 0 : assets), "the caller pays the charged GHO";
+}
+
 /// A withdrawal burns from the owner the fewest shares that cover the requested GHO.
 rule withdrawBurnsExactShares(env e, uint256 assets, address receiver, address owner) {
     require asset() == gho;
@@ -68,6 +118,9 @@ rule withdrawBurnsExactShares(env e, uint256 assets, address receiver, address o
     mathint supply = totalSupply();
     // The owner's balance is part of total supply, so burning those shares cannot underflow it.
     require ownerShares <= supply;
+    mathint receiverGho = gho.balanceOf(receiver);
+    // Two distinct GHO balances sum to at most the total supply, so a transfer between them cannot overflow.
+    require receiver != currentContract => receiverGho + gho.balanceOf(currentContract) <= max_uint256;
 
     mathint shares = withdraw(e, assets, receiver, owner);
 
@@ -75,9 +128,11 @@ rule withdrawBurnsExactShares(env e, uint256 assets, address receiver, address o
     assert assets * RAY() <= shares * index && (shares == 0 || (shares - 1) * index < assets * RAY()), "withdraw burns the fewest shares that cover the assets";
     // Check that the owner's exact shares are burned.
     assert balanceOf(owner) == ownerShares - shares && totalSupply() == supply - shares, "the owner's shares are burned";
+    // Check that the receiver gets exactly the requested GHO.
+    assert gho.balanceOf(receiver) == receiverGho + (receiver == currentContract ? 0 : assets), "the receiver gets the requested GHO";
 }
 
-/// A redemption burns the requested shares from the owner and returns their value rounded down.
+/// A redemption burns the requested shares from the owner and pays the receiver their value rounded down.
 rule redeemBurnsExactShares(env e, uint256 shares, address receiver, address owner) {
     require asset() == gho;
     mathint index = currentYieldIndex(e);
@@ -86,6 +141,9 @@ rule redeemBurnsExactShares(env e, uint256 shares, address receiver, address own
 
     // The owner's balance is part of total supply, so burning those shares cannot underflow it.
     require ownerShares <= supply;
+    mathint receiverGho = gho.balanceOf(receiver);
+    // Two distinct GHO balances sum to at most the total supply, so a transfer between them cannot overflow.
+    require receiver != currentContract => receiverGho + gho.balanceOf(currentContract) <= max_uint256;
 
     mathint assets = redeem(e, shares, receiver, owner);
 
@@ -93,4 +151,6 @@ rule redeemBurnsExactShares(env e, uint256 shares, address receiver, address own
     assert assets * RAY() <= shares * index && shares * index < (assets + 1) * RAY(), "redeem pays the shares' value rounded down";
     // Check that the owner's exact shares are burned.
     assert balanceOf(owner) == ownerShares - shares && totalSupply() == supply - shares, "the owner's shares are burned";
+    // Check that the receiver gets exactly the paid GHO.
+    assert gho.balanceOf(receiver) == receiverGho + (receiver == currentContract ? 0 : assets), "the receiver gets the paid GHO";
 }

@@ -6,7 +6,8 @@ methods {
     function accrueYieldIndex(uint120,uint16,uint40,uint256) external returns (uint120) envfree;
 
     // Replace the exponentiation loop with any growth factor that fits in uint120, which
-    // tests/misc/z3/sgho_compound_per_second.py proves. The model may also revert, so the rule
+    // tests/misc/z3/sgho_compound_per_second.py proves. growthFitsUint120 in compoundedInterest.spec
+    // checks it on the real loop for a bounded exponent. The model may also revert, so the rule
     // checks that accrual passes a failed growth calculation on.
     function sGho._calculateCompoundedInterest(uint256 rate, uint40 start, uint256 end)
         internal returns (uint256) => modelGrowth(rate, start, end);
@@ -40,11 +41,11 @@ rule scaledIndexMatchesGrowth(uint120 index, uint16 rateBps, uint40 start, uint2
     assert !lastReverted => actual * RAY() <= product && product < (actual + 1) * RAY(), "the checkpoint must be multiplied by growth and rounded down";
 }
 
-/// With a growth factor of at least RAY, which the z3 script proves, accrual never lowers
-/// the index and keeps a zero index at zero. invariant.spec assumes both as axioms.
+/// With a growth factor of at least RAY (compoundedInterest.spec : growthAtLeastRayBelow512 and growthAtLeastRayBand9 to growthAtLeastRayBand39,
+/// every elapsed below 2^40), accrual never lowers the index and keeps a zero index at zero. invariant.spec assumes both as axioms.
 rule accrualNeverLowersIndex(uint120 index, uint16 rateBps, uint40 start, uint256 end) {
     uint256 annualRate = assert_uint256(rateBps * RAY() / 10000);
-    require growth(annualRate, start, end) >= RAY(), "z3: the growth factor is at least RAY";
+    require growth(annualRate, start, end) >= RAY(), "compoundedInterest.spec: the growth factor is at least RAY";
 
     uint120 actual = accrueYieldIndex(index, rateBps, start, end);
 

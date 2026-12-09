@@ -22,7 +22,7 @@ sGHO can run on several chains with an identical yield index, as long as every c
 
 ## Supply cap
 
-`supplyCap` is in whole assets (not scaled by decimals), stored as `uint40`. `maxDeposit` and `maxMint` stop at the cap, with the current assets rounded up.
+`supplyCap` is in whole assets (not scaled by decimals), stored as `uint40`. `maxDeposit` and `maxMint` stop at the cap, with the current assets rounded up. `maxDeposit` returns 0 when the remaining assets convert to zero shares.
 
 ## Events
 
@@ -47,4 +47,5 @@ A scheduled update takes effect at `effectiveAt`. `YieldUpdated` is emitted by t
 
 - **Pricing**: use `convertToAssets` or `previewRedeem`. `yieldIndex()` can be months old.
 - **Withdrawals**: first come, first served. `maxWithdraw` and `maxRedeem` are limited by the GHO the vault holds, which can be below `totalAssets` until the DAO funds it.
+- **Zero shares**: `deposit`, `mint`, `withdraw` and `redeem` revert with `InvalidShares` when the shares minted or burned are zero. That includes a deposit too small to mint one share.
 - **Pausing**: blocks deposits, withdrawals and transfers. The `max*` functions return 0 while paused.

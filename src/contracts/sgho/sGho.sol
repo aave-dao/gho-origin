@@ -270,12 +270,26 @@ abstract contract sGho is
     }
 
     uint256 cap = uint256(_getSGhoStorage().supplyCap) * 10 ** decimals();
-    uint256 currentAssets = _convertToAssets(totalSupply(), Math.Rounding.Ceil);
-    return currentAssets >= cap ? 0 : cap - currentAssets;
+    uint256 currentYieldIndex = _getCurrentYieldIndex();
+    uint256 currentAssets = totalSupply().mulDiv(
+      currentYieldIndex,
+      WadRayMath.RAY,
+      Math.Rounding.Ceil
+    );
+    if (currentAssets >= cap) {
+      return 0;
+    }
+
+    uint256 maxDepositAssets = cap - currentAssets;
+    return maxDepositAssets.mulDiv(WadRayMath.RAY, currentYieldIndex) == 0 ? 0 : maxDepositAssets;
   }
 
   /// @inheritdoc IERC4626
   function maxMint(address receiver) public view override returns (uint256) {
+    if (paused()) {
+      return 0;
+    }
+
     return convertToShares(maxDeposit(receiver));
   }
 
@@ -310,6 +324,7 @@ abstract contract sGho is
 
   /**
    * @dev Override `ERC4626._deposit`
+   * @dev Reverts with `InvalidShares` if `shares` is zero.
    * @dev Applies a scheduled update that is already effective.
    */
   function _deposit(
@@ -318,12 +333,16 @@ abstract contract sGho is
     uint256 assets,
     uint256 shares
   ) internal override {
+    if (shares == 0) {
+      revert InvalidShares();
+    }
     _applyPendingTargetRate();
     super._deposit({caller: caller, receiver: receiver, assets: assets, shares: shares});
   }
 
   /**
    * @dev Override `ERC4626._withdraw`
+   * @dev Reverts with `InvalidShares` if `shares` is zero.
    * @dev Applies a scheduled update that is already effective.
    */
   function _withdraw(
@@ -333,6 +352,9 @@ abstract contract sGho is
     uint256 assets,
     uint256 shares
   ) internal override {
+    if (shares == 0) {
+      revert InvalidShares();
+    }
     _applyPendingTargetRate();
     super._withdraw({
       caller: caller,

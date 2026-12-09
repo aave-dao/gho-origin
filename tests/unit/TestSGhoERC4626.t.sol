@@ -4,6 +4,8 @@ pragma solidity ^0.8.0;
 import './TestSGhoBase.t.sol';
 
 contract TestSGhoERC4626 is TestSGhoBase {
+  using SafeCast for uint256;
+
   // ========================================
   // ERC4626 VAULT FUNCTIONALITY TESTS
   // ========================================
@@ -251,60 +253,123 @@ contract TestSGhoERC4626 is TestSGhoBase {
     vm.stopPrank();
   }
 
-  function test_4626_zeroDeposit() external {
-    vm.startPrank(user1);
-    uint256 initialBalance = sgho.balanceOf(user1);
-    uint256 initialGhoBalance = gho.balanceOf(user1);
-
-    uint256 shares = sgho.deposit(0, user1);
-
-    assertEq(shares, 0, 'Zero deposit should return 0 shares');
-    assertEq(sgho.balanceOf(user1), initialBalance, 'Balance should remain unchanged');
-    assertEq(gho.balanceOf(user1), initialGhoBalance, 'GHO balance should remain unchanged');
-    vm.stopPrank();
+  function test_revert_deposit_zeroAssets() external {
+    vm.expectRevert(IsGho.InvalidShares.selector);
+    vm.prank(user1);
+    sgho.deposit(0, user1);
   }
 
-  function test_4626_zeroMint() external {
-    vm.startPrank(user1);
-    uint256 initialBalance = sgho.balanceOf(user1);
-    uint256 initialGhoBalance = gho.balanceOf(user1);
-
-    uint256 assets = sgho.mint(0, user1);
-
-    assertEq(assets, 0, 'Zero mint should return 0 assets');
-    assertEq(sgho.balanceOf(user1), initialBalance, 'Balance should remain unchanged');
-    assertEq(gho.balanceOf(user1), initialGhoBalance, 'GHO balance should remain unchanged');
-    vm.stopPrank();
+  function test_revert_mint_zeroShares() external {
+    vm.expectRevert(IsGho.InvalidShares.selector);
+    vm.prank(user1);
+    sgho.mint(0, user1);
   }
 
-  function test_4626_zeroWithdraw() external {
+  function test_revert_withdraw_zeroAssets() external {
     vm.startPrank(user1);
-    // First deposit some amount to have balance
     sgho.deposit(100 ether, user1);
-    uint256 initialBalance = sgho.balanceOf(user1);
-    uint256 initialGhoBalance = gho.balanceOf(user1);
 
-    uint256 shares = sgho.withdraw(0, user1, user1);
-
-    assertEq(shares, 0, 'Zero withdraw should return 0 shares');
-    assertEq(sgho.balanceOf(user1), initialBalance, 'Balance should remain unchanged');
-    assertEq(gho.balanceOf(user1), initialGhoBalance, 'GHO balance should remain unchanged');
+    vm.expectRevert(IsGho.InvalidShares.selector);
+    sgho.withdraw(0, user1, user1);
     vm.stopPrank();
   }
 
-  function test_4626_zeroRedeem() external {
+  function test_revert_redeem_zeroShares() external {
     vm.startPrank(user1);
-    // First deposit some amount to have balance
     sgho.deposit(100 ether, user1);
-    uint256 initialBalance = sgho.balanceOf(user1);
-    uint256 initialGhoBalance = gho.balanceOf(user1);
 
-    uint256 assets = sgho.redeem(0, user1, user1);
-
-    assertEq(assets, 0, 'Zero redeem should return 0 assets');
-    assertEq(sgho.balanceOf(user1), initialBalance, 'Balance should remain unchanged');
-    assertEq(gho.balanceOf(user1), initialGhoBalance, 'GHO balance should remain unchanged');
+    vm.expectRevert(IsGho.InvalidShares.selector);
+    sgho.redeem(0, user1, user1);
     vm.stopPrank();
+  }
+
+  function test_revert_deposit_assetsRoundToZeroShares(uint256 elapsed) external {
+    elapsed = bound(elapsed, 1, 365 days);
+    vm.warp(block.timestamp + elapsed);
+    assertEq(sgho.previewDeposit(1), 0, 'rounding has no effect');
+
+    vm.expectRevert(IsGho.InvalidShares.selector);
+    vm.prank(user1);
+    sgho.deposit(1, user1);
+  }
+
+  function test_4626_deposit_oneShare() external {
+    vm.warp(block.timestamp + 365 days);
+    uint256 index = _indexAfterOneYear();
+    uint256 assets = (index + RAY - 1) / RAY;
+    assertEq((assets * RAY) / index, 1, 'assets do not convert to one share');
+
+    uint256 userGhoBefore = gho.balanceOf(user1);
+    uint256 vaultGhoBefore = gho.balanceOf(address(sgho));
+    vm.prank(user1);
+    uint256 shares = sgho.deposit(assets, user1);
+
+    assertEq(shares, 1, 'shares returned');
+    assertEq(sgho.balanceOf(user1), 1, 'shares minted');
+    assertEq(sgho.totalSupply(), 1, 'total supply');
+    assertEq(userGhoBefore - gho.balanceOf(user1), assets, 'GHO pulled');
+    assertEq(gho.balanceOf(address(sgho)) - vaultGhoBefore, assets, 'GHO received');
+  }
+
+  function test_4626_withdraw_oneShare() external {
+    vm.prank(user1);
+    sgho.deposit(100 ether, user1);
+    vm.warp(block.timestamp + 365 days);
+
+    uint256 userGhoBefore = gho.balanceOf(user1);
+    uint256 vaultGhoBefore = gho.balanceOf(address(sgho));
+    vm.prank(user1);
+    uint256 shares = sgho.withdraw(1, user1, user1);
+
+    assertEq(shares, 1, 'shares returned');
+    assertEq(sgho.balanceOf(user1), 100 ether - 1, 'shares burned');
+    assertEq(sgho.totalSupply(), 100 ether - 1, 'total supply');
+    assertEq(gho.balanceOf(user1) - userGhoBefore, 1, 'GHO received');
+    assertEq(vaultGhoBefore - gho.balanceOf(address(sgho)), 1, 'GHO sent');
+  }
+
+  function test_4626_maxDeposit_remainingRoundsToZeroShares() external {
+    vm.prank(user1);
+    sgho.deposit(100 ether, user1);
+    vm.warp(block.timestamp + 365 days);
+    vm.prank(yManager);
+    sgho.setSupplyCap(200);
+
+    uint256 maxMint = sgho.maxMint(user2);
+    vm.prank(user2);
+    sgho.mint(maxMint, user2);
+
+    uint256 index = _indexAfterOneYear();
+    uint256 remaining = 200 ether - (sgho.totalSupply() * index + RAY - 1) / RAY;
+    assertEq(remaining, 1, 'no remaining assets');
+    assertEq((remaining * RAY) / index, 0, 'rounding has no effect');
+
+    assertEq(sgho.maxDeposit(user2), 0, 'maxDeposit');
+    assertEq(sgho.maxMint(user2), 0, 'maxMint');
+
+    vm.expectRevert(
+      abi.encodeWithSelector(ERC4626.ERC4626ExceededMaxDeposit.selector, user2, remaining, 0)
+    );
+    vm.prank(user2);
+    sgho.deposit(remaining, user2);
+  }
+
+  function test_4626_maxDeposit_remainingIsOneShare() external {
+    vm.prank(yManager);
+    sgho.setTargetRate(0, block.timestamp.toUint40());
+    vm.prank(user1);
+    sgho.deposit(SUPPLY_CAP - 1, user1);
+
+    assertEq(sgho.maxDeposit(user2), 1, 'maxDeposit');
+    assertEq(sgho.maxMint(user2), 1, 'maxMint');
+
+    vm.prank(user2);
+    uint256 shares = sgho.deposit(1, user2);
+
+    assertEq(shares, 1, 'shares returned');
+    assertEq(sgho.balanceOf(user2), 1, 'shares minted');
+    assertEq(sgho.totalAssets(), SUPPLY_CAP, 'total assets');
+    assertEq(sgho.maxDeposit(user2), 0, 'maxDeposit at the cap');
   }
 
   function test_4626_previewZero() external view {

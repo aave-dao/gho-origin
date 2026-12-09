@@ -89,6 +89,11 @@ interface IsGho {
   error NoPendingTargetRate();
 
   /**
+   * @notice Thrown when a deposit, mint, withdrawal or redemption is for zero shares.
+   */
+  error InvalidShares();
+
+  /**
    * @notice Deposits GHO into the vault using permit and mints sGHO shares to the receiver.
    * @dev A failed permit call is ignored.
    * @param assets The amount of GHO to deposit.

@@ -394,7 +394,7 @@ contract TestSGhoPermit is TestSGhoBase {
     vm.stopPrank();
   }
 
-  function test_permit_depositWithPermit_zeroAmount() external {
+  function test_revert_permit_depositWithPermit_zeroAmount() external {
     uint256 depositAmount = 0;
     uint256 deadline = block.timestamp + 1 hours;
 
@@ -415,18 +415,10 @@ contract TestSGhoPermit is TestSGhoBase {
       privateKey
     );
 
-    // Execute depositWithPermit - should work with zero amount
-    vm.startPrank(owner);
-    uint256 shares = sgho.depositWithPermit(
-      depositAmount,
-      owner,
-      deadline,
-      IsGho.SignatureParams(v, r, s)
-    );
-    vm.stopPrank();
+    vm.expectRevert(IsGho.InvalidShares.selector);
+    vm.prank(owner);
+    sgho.depositWithPermit(depositAmount, owner, deadline, IsGho.SignatureParams(v, r, s));
 
-    // Verify zero deposit
-    assertEq(shares, 0, 'Zero deposit should return 0 shares');
     assertEq(sgho.balanceOf(owner), 0, 'Owner should have no shares');
     assertEq(gho.balanceOf(owner), 100 ether, 'Owner GHO balance should remain unchanged');
   }

@@ -119,6 +119,25 @@ contract TestSGhoPause is TestSGhoBase {
     sgho.deposit(100 ether, user1);
   }
 
+  function test_pausability_max_functions_return_zero_when_paused_accrualAboveCap() external {
+    sgho.grantRole(sgho.PAUSE_GUARDIAN_ROLE(), address(this));
+    vm.prank(yManager);
+    sgho.setTargetRate(MAX_SAFE_RATE, block.timestamp.toUint40());
+    vm.prank(user1);
+    sgho.deposit(100 ether, user1);
+
+    vm.warp(block.timestamp + 43 * 365 days);
+    vm.expectRevert(IsGho.YieldIndexOverflow.selector);
+    sgho.maxMint(user2);
+
+    sgho.pause();
+
+    assertEq(sgho.maxDeposit(user2), 0, 'maxDeposit should return 0 when paused');
+    assertEq(sgho.maxMint(user2), 0, 'maxMint should return 0 when paused');
+    assertEq(sgho.maxWithdraw(user1), 0, 'maxWithdraw should return 0 when paused');
+    assertEq(sgho.maxRedeem(user1), 0, 'maxRedeem should return 0 when paused');
+  }
+
   function test_pausability_max_functions_return_zero_when_paused() external {
     address pauseGuardian = vm.addr(0xBAD);
     sgho.grantRole(sgho.PAUSE_GUARDIAN_ROLE(), pauseGuardian);

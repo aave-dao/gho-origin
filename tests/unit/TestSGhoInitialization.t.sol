@@ -126,7 +126,7 @@ contract TestSGhoInitialization is TestSGhoBase {
 
   function test_revert_initialize_timestampInFuture() external {
     address impl = address(new sGhoInstance());
-    vm.expectRevert(IsGho.LastUpdateInFuture.selector);
+    vm.expectRevert(IsGho.InvalidLastUpdate.selector);
     new TransparentUpgradeableProxy(
       impl,
       Admin,
@@ -140,6 +140,19 @@ contract TestSGhoInitialization is TestSGhoBase {
           (block.timestamp + 1).toUint40(),
           uint16(0)
         )
+      )
+    );
+  }
+
+  function test_revert_initialize_timestampZero() external {
+    address impl = address(new sGhoInstance());
+    vm.expectRevert(IsGho.InvalidLastUpdate.selector);
+    new TransparentUpgradeableProxy(
+      impl,
+      Admin,
+      abi.encodeCall(
+        sGhoInstance.initialize,
+        (address(gho), SUPPLY_CAP_UNITS, address(this), RAY.toUint120(), uint40(0), uint16(0))
       )
     );
   }

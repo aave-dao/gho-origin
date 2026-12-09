@@ -74,9 +74,9 @@ interface IsGho {
   error EffectiveTimestampInPast();
 
   /**
-   * @notice Thrown when the initial checkpoint timestamp is in the future.
+   * @notice Thrown when the initial checkpoint timestamp is zero or in the future.
    */
-  error LastUpdateInFuture();
+  error InvalidLastUpdate();
 
   /**
    * @notice Thrown when the initial yield index is below RAY.

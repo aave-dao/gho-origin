@@ -116,8 +116,8 @@ abstract contract sGho is
     if (initialTargetRate > MAX_SAFE_RATE) {
       revert MaxRateExceeded();
     }
-    if (initialLastUpdate > block.timestamp) {
-      revert LastUpdateInFuture();
+    if (initialLastUpdate == 0 || initialLastUpdate > block.timestamp) {
+      revert InvalidLastUpdate();
     }
     if (initialYieldIndex < WadRayMath.RAY) {
       revert YieldIndexTooLow();

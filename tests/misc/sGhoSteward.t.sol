@@ -8,6 +8,7 @@ import {IAccessControl} from 'openzeppelin-contracts/contracts/access/IAccessCon
 import {SafeCast} from 'openzeppelin-contracts/contracts/utils/math/SafeCast.sol';
 
 import {sGho, IsGho} from 'src/contracts/sgho/sGho.sol';
+import {sGhoInstance} from 'src/contracts/sgho/instances/sGhoInstance.sol';
 import {sGhoSteward, IsGhoSteward} from 'src/contracts/misc/sGhoSteward.sol';
 
 contract sGhoStewardTest is TestSGhoBase {
@@ -77,6 +78,19 @@ contract sGhoStewardTest is TestSGhoBase {
       owner: governance,
       sGhoAddress: address(sgho),
       collectorAddress: address(0),
+      maxFundingAmount: MAX_FUNDING_AMOUNT
+    });
+  }
+
+  function test_revert_constructor_zeroGho() public {
+    address implementation = address(new sGhoInstance());
+    assertEq(IsGho(implementation).GHO(), address(0), 'GHO');
+
+    vm.expectRevert(IsGhoSteward.ZeroAddress.selector);
+    _deploySteward({
+      owner: governance,
+      sGhoAddress: implementation,
+      collectorAddress: collector,
       maxFundingAmount: MAX_FUNDING_AMOUNT
     });
   }

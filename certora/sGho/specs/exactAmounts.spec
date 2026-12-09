@@ -96,8 +96,6 @@ rule mintMintsExactShares(env e, uint256 shares, address receiver) {
     // The receiver's balance is part of total supply, so minting to it cannot overflow it.
     require receiverShares <= supply;
     mathint callerGho = gho.balanceOf(e.msg.sender);
-    // Two distinct GHO balances sum to at most the total supply, so a transfer between them cannot overflow.
-    require e.msg.sender != currentContract => callerGho + gho.balanceOf(currentContract) <= max_uint256;
 
     mathint assets = mint(e, shares, receiver);
 

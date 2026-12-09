@@ -31,7 +31,6 @@ rule growthMonotoneInTime(uint256 rate, uint40 start, uint256 end1, uint256 end2
 rule loopIterationKeepsOrder(mathint result1, mathint processed1, bool bit1,mathint result2, mathint processed2, bool bit2,mathint base, mathint step) 
 {
     mathint RAY = 10 ^ 27;
-    require RAY <= base, "base starts at RAY + rate / year and squaring keeps it at least RAY";
     require RAY <= result1 && result1 <= base, "invariant for the first run";
     require RAY <= result2 && result2 <= base, "invariant for the second run";
     require 0 <= processed1 && processed1 < step && 0 <= processed2 && processed2 < step,"processed seconds come from the bits below step";

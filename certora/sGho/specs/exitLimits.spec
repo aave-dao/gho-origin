@@ -154,7 +154,6 @@ rule pausedVaultQuotesZero(method f, env e, address account) filtered {
       || f.selector == sig:maxRedeem(address).selector
 } {
     require paused();
-    require e.msg.value == 0, "the quote getters are not payable";
     
     // Exclude the accrual-overflow state, where maxMint reads the index and reverts while paused.
     // That state needs decades at the maximum rate without a checkpoint, and every conversion reverts in it too.

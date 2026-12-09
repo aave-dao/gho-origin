@@ -74,12 +74,12 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
       revert ZeroAddress();
     }
 
-    address gho = IsGho(sGho).GHO();
+    SGHO = IsGho(sGho);
+    address gho = SGHO.GHO();
     if (gho == address(0)) {
       revert ZeroAddress();
     }
 
-    SGHO = IsGho(sGho);
     GHO = IERC20(gho);
     COLLECTOR = ICollector(collector);
     _maxFundingAmount = maxFundingAmount;

@@ -8,6 +8,7 @@ import {ProxyAdmin} from 'openzeppelin-contracts/contracts/proxy/transparent/Pro
 import {ITransparentUpgradeableProxy} from 'openzeppelin-contracts/contracts/proxy/transparent/TransparentUpgradeableProxy.sol';
 import {Initializable} from 'openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol';
 import {ERC4626Upgradeable} from 'openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC4626Upgradeable.sol';
+import {IsGho} from 'src/contracts/sgho/interfaces/IsGho.sol';
 import {sGho} from 'src/contracts/sgho/sGho.sol';
 import {sGhoInstance} from 'src/contracts/sgho/instances/sGhoInstance.sol';
 import {sGhoInstanceStoragePatch} from 'src/contracts/sgho/instances/sGhoInstanceStoragePatch.sol';
@@ -168,6 +169,25 @@ contract sGhoInstanceStoragePatchForkTest is Test {
     sgho.deposit(maxDepositAfter + 1, user);
     sgho.deposit(maxDepositAfter, user);
     vm.stopPrank();
+  }
+
+  function test_fork_patch_emitsYieldUpdated() external onlyForked {
+    _checkpoint();
+
+    uint256 yieldIndexBefore = sgho.yieldIndex();
+    uint256 lastUpdateBefore = sgho.lastUpdate();
+    uint16 targetRateBefore = sgho.targetRate();
+    assertEq(lastUpdateBefore, block.timestamp, 'lastUpdate');
+
+    address newImpl = address(new sGhoInstanceStoragePatch());
+    vm.expectEmit(PROXY);
+    emit IsGho.YieldUpdated(yieldIndexBefore, targetRateBefore, lastUpdateBefore);
+    vm.prank(OWNER);
+    ProxyAdmin(PROXY_ADMIN).upgradeAndCall(
+      ITransparentUpgradeableProxy(PROXY),
+      newImpl,
+      abi.encodeCall(sGhoInstanceStoragePatch.initialize, ())
+    );
   }
 
   function test_fork_patch_revertsIfIndexNotCheckpointed() external onlyForked {

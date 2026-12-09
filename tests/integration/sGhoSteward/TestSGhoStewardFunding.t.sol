@@ -3,6 +3,7 @@ pragma solidity ^0.8.19;
 
 import {Test} from 'forge-std/Test.sol';
 import {IERC20} from 'openzeppelin-contracts/contracts/token/ERC20/IERC20.sol';
+import {IERC20Metadata} from 'openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol';
 import {IERC4626} from 'openzeppelin-contracts/contracts/interfaces/IERC4626.sol';
 import {IAccessControl} from 'openzeppelin-contracts/contracts/access/IAccessControl.sol';
 import {Math} from 'openzeppelin-contracts/contracts/utils/math/Math.sol';
@@ -455,10 +456,22 @@ contract TestSGhoStewardFunding is Test {
     assertEq(STEWARD.getLastSupplyCapUpdateTimestamp(), 0, 'last supply cap update');
   }
 
-  /// @dev Borrows half the GHO reserve and lets interest accrue, so the aToken index grows
+  /// @dev Borrows half the GHO reserve against USDX and lets interest accrue, so the aToken index grows
   function _growIndex(uint256 elapsed) internal {
     if (elapsed == 0) return;
-    AAVE.borrow(address(GHO), AAVE.availableLiquidity(address(GHO)) / 2);
+    uint256 liquidity = AAVE.availableLiquidity(address(GHO));
+    IERC20Metadata usdx = IERC20Metadata(AAVE.usdxToken());
+    AAVE.borrow({
+      asset: address(GHO),
+      amount: liquidity / 2,
+      collateral: address(usdx),
+      collateralAmount: 1_000_000_000 * 10 ** usdx.decimals()
+    });
+    assertEq(
+      AAVE.availableLiquidity(address(GHO)),
+      liquidity - liquidity / 2,
+      'GHO reserve liquidity'
+    );
     vm.warp(block.timestamp + elapsed);
   }
 

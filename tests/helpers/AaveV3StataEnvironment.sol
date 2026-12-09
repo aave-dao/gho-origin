@@ -73,13 +73,17 @@ contract AaveV3StataEnvironment is TestnetProcedures {
     return contracts.poolProxy.getReserveNormalizedIncome(asset);
   }
 
-  /// @dev Borrows `amount` of `asset` against WETH collateral, so suppliers start earning interest.
-  function borrow(address asset, uint256 amount) external {
-    uint256 collateral = 1_000_000e18;
-    deal(address(weth), BORROWER, collateral);
+  /// @dev Borrows `amount` of `asset` against `collateralAmount` of `collateral`, so suppliers start earning interest.
+  function borrow(
+    address asset,
+    uint256 amount,
+    address collateral,
+    uint256 collateralAmount
+  ) external {
+    deal(collateral, BORROWER, collateralAmount);
     vm.startPrank(BORROWER);
-    weth.approve(address(contracts.poolProxy), collateral);
-    contracts.poolProxy.supply(address(weth), collateral, BORROWER, 0);
+    IERC20(collateral).approve(address(contracts.poolProxy), collateralAmount);
+    contracts.poolProxy.supply(collateral, collateralAmount, BORROWER, 0);
     contracts.poolProxy.borrow(asset, amount, 2, 0, BORROWER);
     vm.stopPrank();
   }

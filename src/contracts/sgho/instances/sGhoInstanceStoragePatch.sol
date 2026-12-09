@@ -60,5 +60,7 @@ contract sGhoInstanceStoragePatch is sGho {
     $.lastUpdate = lastUpdate_;
     $.targetRate = targetRate_;
     $.supplyCap = supplyCap_;
+
+    emit YieldUpdated(yieldIndex_, targetRate_, lastUpdate_);
   }
 }

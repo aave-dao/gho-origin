@@ -834,11 +834,7 @@ contract TestSGhoYield is TestSGhoBase {
     // Should now be at supply cap, less the rounding of the minted shares
     uint256 supplyAfter = supplyBefore + (maxDepositAfter * RAY) / index;
     assertEq(sgho.totalSupply(), supplyAfter, 'shares minted');
-    assertEq(
-      sgho.totalAssets(),
-      (supplyAfter * index) / RAY,
-      'Should be at supply cap after depositing maxDeposit amount'
-    );
+    assertEq(sgho.totalAssets(), (supplyAfter * index) / RAY, 'total assets');
     assertLe(supplyAfter * index, SUPPLY_CAP * RAY, 'supply cap exceeded');
     assertGt(supplyAfter * index + index + RAY, SUPPLY_CAP * RAY, 'maxDeposit not maximal');
   }

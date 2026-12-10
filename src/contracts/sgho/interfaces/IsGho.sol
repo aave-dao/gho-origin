@@ -7,6 +7,48 @@ pragma solidity ^0.8.19;
  */
 interface IsGho {
   /**
+   * @notice Struct for signature parameters.
+   * @param v The recovery ID of the signature.
+   * @param r The R component of the signature.
+   * @param s The S component of the signature.
+   */
+  struct SignatureParams {
+    uint8 v;
+    bytes32 r;
+    bytes32 s;
+  }
+
+  /**
+   * @notice Emitted when the yield index and the target rate are updated, including at initialization.
+   * @dev A scheduled update takes effect at `timestamp`.
+   * @dev The event is emitted by the first rate update, deposit or withdrawal at or after `timestamp`.
+   * @param yieldIndex The yield index at `timestamp`, expressed in RAY.
+   * @param targetRate The target rate from `timestamp`, in basis points.
+   * @param timestamp The timestamp from which both values apply. It is never in the future.
+   */
+  event YieldUpdated(uint256 yieldIndex, uint256 targetRate, uint256 timestamp);
+
+  /**
+   * @notice Emitted when a target rate update is scheduled.
+   * @param newRate The scheduled target rate, in basis points.
+   * @param effectiveAt The timestamp at which the new rate takes effect.
+   */
+  event TargetRateScheduled(uint256 newRate, uint256 effectiveAt);
+
+  /**
+   * @notice Emitted when a scheduled target rate update is cancelled or replaced.
+   * @param rate The cancelled target rate.
+   * @param effectiveAt The timestamp at which the cancelled rate would have taken effect.
+   */
+  event PendingTargetRateCancelled(uint256 rate, uint256 effectiveAt);
+
+  /**
+   * @notice Emitted when the supply cap is updated.
+   * @param newSupplyCap The new supply cap.
+   */
+  event SupplyCapUpdated(uint256 newSupplyCap);
+
+  /**
    * @notice Thrown when the target rate is set to a value greater than the max rate.
    */
   error MaxRateExceeded();
@@ -27,35 +69,24 @@ interface IsGho {
   error InvalidDecimals();
 
   /**
-   * @notice Emitted when the target rate is updated.
-   * @param newRate The new target rate.
+   * @notice Thrown when a target rate update is scheduled with an effective timestamp in the past.
    */
-  event TargetRateUpdated(uint256 newRate);
+  error EffectiveTimestampInPast();
 
   /**
-   * @notice Emitted when the timestamp and yield index are updated.
-   * @param timestamp The timestamp of the update.
-   * @param currentRate The current yield index.
+   * @notice Thrown when the initial checkpoint timestamp is zero or in the future.
    */
-  event ExchangeRateUpdated(uint256 timestamp, uint256 currentRate);
+  error InvalidLastUpdate();
 
   /**
-   * @notice Emitted when the supply cap is updated.
-   * @param newSupplyCap The new supply cap.
+   * @notice Thrown when the initial yield index is below RAY.
    */
-  event SupplyCapUpdated(uint256 newSupplyCap);
+  error YieldIndexTooLow();
 
   /**
-   * @notice Struct for signature parameters.
-   * @param v The recovery ID of the signature.
-   * @param r The R component of the signature.
-   * @param s The S component of the signature.
+   * @notice Thrown when there is no scheduled update to cancel, or it is already effective.
    */
-  struct SignatureParams {
-    uint8 v;
-    bytes32 r;
-    bytes32 s;
-  }
+  error NoPendingTargetRate();
 
   /**
    * @notice Deposits GHO into the vault using permit and mints sGHO shares to the receiver.
@@ -86,12 +117,22 @@ interface IsGho {
   function unpause() external;
 
   /**
-   * @notice Sets the target rate for yield generation.
+   * @notice Schedules a target rate update that takes effect at `effectiveAt`.
    * @dev Only callable by `YIELD_MANAGER_ROLE`.
    * @dev Reverts if the new rate exceeds `MAX_SAFE_RATE`.
-   * @param newRate The new annual rate in basis points, compounded every second.
+   * @dev Overwrites a scheduled update that is not yet effective.
+   * @dev The yield index is checkpointed at `effectiveAt`, not at execution time.
+   * @param newRate The new annual rate, in basis points.
+   * @param effectiveAt The timestamp at which the new rate takes effect.
    */
-  function setTargetRate(uint16 newRate) external;
+  function setTargetRate(uint16 newRate, uint40 effectiveAt) external;
+
+  /**
+   * @notice Cancels the scheduled target rate update.
+   * @dev Only callable by `RATE_CANCELLER_ROLE`.
+   * @dev Reverts with `NoPendingTargetRate` if no update is scheduled or it is already effective.
+   */
+  function cancelPendingTargetRate() external;
 
   /**
    * @notice Sets the supply cap for the vault.
@@ -100,6 +141,50 @@ interface IsGho {
    * @param newSupplyCap The new supply cap.
    */
   function setSupplyCap(uint256 newSupplyCap) external;
+
+  /**
+   * @notice Returns the address of the GHO token used as the underlying asset in the vault.
+   * @return The address of the GHO token.
+   */
+  function GHO() external view returns (address);
+
+  /**
+   * @notice Returns the timestamp of the last time the yield index was updated.
+   * @dev Accounts for a scheduled update once it is effective.
+   * @return The Unix timestamp of the last update.
+   */
+  function lastUpdate() external view returns (uint256);
+
+  /**
+   * @notice Returns the total supply cap of the vault.
+   * @dev Supply cap is in whole assets (not scaled by decimals).
+   * @return The total supply cap.
+   */
+  function supplyCap() external view returns (uint256);
+
+  /**
+   * @notice Returns the current target rate for yield generation.
+   * @dev Annual rate in basis points, compounded every second.
+   * @dev Accounts for a scheduled update once it is effective.
+   * @return The target rate in basis points.
+   */
+  function targetRate() external view returns (uint16);
+
+  /**
+   * @notice Returns the yield index at the last checkpoint.
+   * @dev Use `convertToAssets(RAY)` to calculate the current index, including yield accrued since the last checkpoint.
+   * @dev Accounts for a scheduled update once it is effective.
+   * @return The yield index at the last checkpoint, expressed in RAY.
+   */
+  function yieldIndex() external view returns (uint256);
+
+  /**
+   * @notice Returns the scheduled target rate update, if any.
+   * @dev Returns zeros if there is no scheduled update or if it is already effective.
+   * @return newRate The scheduled target rate in basis points.
+   * @return effectiveAt The timestamp at which the scheduled rate takes effect.
+   */
+  function pendingTargetRate() external view returns (uint16 newRate, uint40 effectiveAt);
 
   /**
    * @notice Returns the maximum safe rate for the vault.
@@ -130,35 +215,9 @@ interface IsGho {
   function YIELD_MANAGER_ROLE() external view returns (bytes32);
 
   /**
-   * @notice Returns the address of the GHO token used as the underlying asset in the vault.
-   * @return The address of the GHO token.
+   * @notice Returns the identifier of the Rate Canceller role.
+   * @dev This role can cancel a scheduled target rate update.
+   * @return The role identifier.
    */
-  function GHO() external view returns (address);
-
-  /**
-   * @notice Returns the timestamp of the last time the yield index was updated.
-   * @return The Unix timestamp of the last update.
-   */
-  function lastUpdate() external view returns (uint256);
-
-  /**
-   * @notice Returns the total supply cap of the vault.
-   * @dev Supply cap is in whole assets (not scaled by decimals).
-   * @return The total supply cap.
-   */
-  function supplyCap() external view returns (uint256);
-
-  /**
-   * @notice Returns the current target rate for yield generation.
-   * @dev Annual rate in basis points, compounded every second.
-   * @return The target rate in basis points.
-   */
-  function targetRate() external view returns (uint16);
-
-  /**
-   * @notice Returns the yield index at the last checkpoint.
-   * @dev Use `convertToAssets(RAY)` to calculate the current index, including yield accrued since the last checkpoint.
-   * @return The yield index at the last checkpoint, expressed in RAY.
-   */
-  function yieldIndex() external view returns (uint256);
+  function RATE_CANCELLER_ROLE() external view returns (bytes32);
 }

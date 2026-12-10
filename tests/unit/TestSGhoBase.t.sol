@@ -3,6 +3,7 @@
 pragma solidity ^0.8.19;
 
 import {stdStorage, StdStorage} from 'forge-std/Test.sol';
+import {Vm} from 'forge-std/Vm.sol';
 import {TestnetProcedures, TestnetERC20} from 'lib/aave-v3-origin/tests/utils/TestnetProcedures.sol';
 import {IAccessControl} from 'openzeppelin-contracts/contracts/access/IAccessControl.sol';
 import {AccessControlUpgradeable} from 'openzeppelin-contracts-upgradeable/contracts/access/AccessControlUpgradeable.sol';
@@ -24,6 +25,8 @@ import {sGhoInstance} from '../../src/contracts/sgho/instances/sGhoInstance.sol'
 import {SGhoYieldMath} from '../helpers/SGhoYieldMath.sol';
 
 contract TestSGhoBase is TestnetProcedures {
+  using SafeCast for uint256;
+
   using stdStorage for StdStorage;
   using Math for uint256;
 
@@ -39,7 +42,8 @@ contract TestSGhoBase is TestnetProcedures {
   uint256 internal user1PrivateKey;
   address internal user2;
   address internal Admin;
-  address internal yManager; // Yield manager user
+  address internal yManager; // Yield manager user, also holds the rate canceller role
+  address internal rateCanceller; // Holds the rate canceller role only
   address internal fundsAdmin; // Funds admin user
 
   uint16 internal constant MAX_SAFE_RATE = 50_00; // 50%
@@ -58,6 +62,7 @@ contract TestSGhoBase is TestnetProcedures {
     user2 = makeAddr('0xCAFE');
     Admin = makeAddr('0x1234'); // proxy admin address
     yManager = makeAddr('0xDEAD'); // Yield manager address
+    rateCanceller = makeAddr('rateCanceller');
     fundsAdmin = makeAddr('0xA11D'); // Funds admin address
 
     // Deploy Mocks & sGho
@@ -70,12 +75,24 @@ contract TestSGhoBase is TestnetProcedures {
         new TransparentUpgradeableProxy(
           sghoImpl,
           Admin,
-          abi.encodeCall(sGhoInstance.initialize, (address(gho), SUPPLY_CAP_UNITS, address(this)))
+          abi.encodeCall(
+            sGhoInstance.initialize,
+            (
+              address(gho),
+              SUPPLY_CAP_UNITS,
+              address(this),
+              RAY.toUint120(),
+              block.timestamp.toUint40(),
+              uint16(0)
+            )
+          )
         )
       )
     );
 
     sgho.grantRole(sgho.YIELD_MANAGER_ROLE(), yManager);
+    sgho.grantRole(sgho.RATE_CANCELLER_ROLE(), yManager);
+    sgho.grantRole(sgho.RATE_CANCELLER_ROLE(), rateCanceller);
     sgho.grantRole(sgho.TOKEN_RESCUER_ROLE(), fundsAdmin);
 
     deal(address(user1), 10 ether);
@@ -83,7 +100,7 @@ contract TestSGhoBase is TestnetProcedures {
 
     // Set target rate as yield manager
     vm.startPrank(yManager);
-    sgho.setTargetRate(1000); // 10% annual rate
+    sgho.setTargetRate(1000, block.timestamp.toUint40()); // 10% annual rate
     vm.stopPrank();
 
     // Calculate domain separator for permits
@@ -114,6 +131,97 @@ contract TestSGhoBase is TestnetProcedures {
     uint256 timeSinceLastUpdate
   ) internal pure returns (uint256) {
     return SGhoYieldMath.accrue(prevYieldIndex, targetRate, timeSinceLastUpdate);
+  }
+
+  /// @dev Deploys a fresh sGho proxy with the same config as the one from `setUp`
+  function _deploySGho() internal returns (sGho) {
+    return _deploySGho(RAY.toUint120(), block.timestamp.toUint40(), 0);
+  }
+
+  /// @dev Deploys a fresh sGho proxy initialized with the given checkpoint (cold start)
+  function _deploySGho(
+    uint120 initialYieldIndex,
+    uint40 initialLastUpdate,
+    uint16 initialTargetRate
+  ) internal returns (sGho newSgho) {
+    address impl = address(new sGhoInstance());
+    newSgho = sGho(
+      address(
+        new TransparentUpgradeableProxy(
+          impl,
+          Admin,
+          abi.encodeCall(
+            sGhoInstance.initialize,
+            (
+              address(gho),
+              SUPPLY_CAP_UNITS,
+              address(this),
+              initialYieldIndex,
+              initialLastUpdate,
+              initialTargetRate
+            )
+          )
+        )
+      )
+    );
+    newSgho.grantRole(newSgho.YIELD_MANAGER_ROLE(), yManager);
+    newSgho.grantRole(newSgho.RATE_CANCELLER_ROLE(), yManager);
+  }
+
+  // Mirrors sGho.sGhoStorageLocation
+  bytes32 internal constant SGHO_STORAGE_SLOT =
+    0x52190d4bcaca04cac5a7c2ae78ea3854d285be3b91819fb1b3ed9862d9a9a400;
+
+  /// @dev Reads the raw (persisted) sGho storage, bypassing the lazy pending-aware getters.
+  /// The plain casts truncate deliberately: they extract the fields of the packed slot.
+  /// @dev Returns the recorded yield and target rate events of `vault`, in emission order
+  function _yieldLogs(address vault) internal returns (Vm.Log[] memory) {
+    Vm.Log[] memory logs = vm.getRecordedLogs();
+    Vm.Log[] memory yieldLogs = new Vm.Log[](logs.length);
+    uint256 count;
+    for (uint256 i; i < logs.length; ++i) {
+      if (logs[i].emitter != vault || logs[i].topics.length == 0) continue;
+      bytes32 topic = logs[i].topics[0];
+      if (
+        topic == IsGho.YieldUpdated.selector ||
+        topic == IsGho.TargetRateScheduled.selector ||
+        topic == IsGho.PendingTargetRateCancelled.selector
+      ) {
+        yieldLogs[count++] = logs[i];
+      }
+    }
+    assembly {
+      mstore(yieldLogs, count)
+    }
+    return yieldLogs;
+  }
+
+  function _assertLog(Vm.Log memory log, bytes32 topic, bytes memory data) internal pure {
+    assertEq(log.topics[0], topic, 'Unexpected event');
+    assertEq(log.data, data, 'Unexpected event data');
+  }
+
+  function _rawStorage(
+    sGho target
+  )
+    internal
+    view
+    returns (
+      uint120 yieldIndex_,
+      uint40 lastUpdate_,
+      uint16 targetRate_,
+      uint40 pendingRateEffectiveAt_,
+      uint16 pendingTargetRate_
+    )
+  {
+    uint256 slot0 = uint256(vm.load(address(target), SGHO_STORAGE_SLOT));
+    yieldIndex_ = uint120(slot0);
+    lastUpdate_ = uint40(slot0 >> 120);
+    targetRate_ = uint16(slot0 >> 160);
+    pendingRateEffectiveAt_ = uint40(slot0 >> 216);
+    pendingTargetRate_ = uint16(
+      uint256(vm.load(address(target), bytes32(uint256(SGHO_STORAGE_SLOT) + 1)))
+    );
   }
 
   function _createPermitSignature(

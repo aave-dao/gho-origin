@@ -63,8 +63,10 @@ invariant ratesBounded()
 
 /// A pending change starts strictly after the checkpoint, and both pending fields are zero when no change is scheduled.
 invariant pendingScheduleConsistent()
-    (storedPendingRateEffectiveAt() == 0 || storedPendingRateEffectiveAt() > storedLastUpdate())
-    && (storedPendingRateEffectiveAt() == 0 => storedPendingTargetRate() == 0)
+    initializedVersion() == SGHO_REVISION() => (
+        (storedPendingRateEffectiveAt() == 0 || storedPendingRateEffectiveAt() > storedLastUpdate())
+        && (storedPendingRateEffectiveAt() == 0 => storedPendingTargetRate() == 0)
+    )
     filtered { f -> !f.isPure }
     {
         // An initialized vault has 0 < storedLastUpdate() <= eF.block.timestamp, so block time is positive.

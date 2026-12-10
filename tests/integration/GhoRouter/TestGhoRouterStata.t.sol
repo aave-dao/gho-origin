@@ -25,6 +25,7 @@ contract TestGhoRouterStata is TestGhoRouterBase {
   uint256 internal constant MAX_GHO = 500_000 ether;
   /// @dev Keeps the redeemed GHO, after up to 5 years at the max sGHO rate, within the GSM's stataUSDX
   uint256 internal constant MAX_SGHO_DEPOSIT = 20_000 ether;
+  uint256 internal constant BORROWER_COLLATERAL = 1_000_000 ether;
 
   AaveV3StataEnvironment internal AAVE;
   address internal AAVE_USDX;
@@ -216,7 +217,12 @@ contract TestGhoRouterStata is TestGhoRouterBase {
 
   /// @dev With the reserve borrowed out the unwrap reverts, but buying the static aToken itself works
   function test_stata_liquidityBorrowedOut() external {
-    AAVE.borrow(AAVE_USDX, AAVE.availableLiquidity(AAVE_USDX));
+    AAVE.borrow({
+      asset: AAVE_USDX,
+      amount: AAVE.availableLiquidity(AAVE_USDX),
+      collateral: AAVE.wethToken(),
+      collateralAmount: BORROWER_COLLATERAL
+    });
     assertEq(AAVE.availableLiquidity(AAVE_USDX), 0, 'reserve not borrowed out');
     _assertUnwrapReverts(ERC4626Upgradeable.ERC4626ExceededMaxRedeem.selector);
 
@@ -461,7 +467,12 @@ contract TestGhoRouterStata is TestGhoRouterBase {
   /// @dev Borrows half the reserve and lets interest accrue, so the stata rate grows above 1
   function _growIndex(uint256 elapsed) internal {
     uint256 rateBefore = STATA_USDX.convertToAssets(1e6);
-    AAVE.borrow(AAVE_USDX, AAVE.availableLiquidity(AAVE_USDX) / 2);
+    AAVE.borrow({
+      asset: AAVE_USDX,
+      amount: AAVE.availableLiquidity(AAVE_USDX) / 2,
+      collateral: AAVE.wethToken(),
+      collateralAmount: BORROWER_COLLATERAL
+    });
     vm.warp(block.timestamp + elapsed);
     assertGt(STATA_USDX.convertToAssets(1e6), rateBefore, 'stata rate did not grow');
   }

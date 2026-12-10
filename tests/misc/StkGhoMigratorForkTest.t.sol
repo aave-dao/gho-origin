@@ -8,11 +8,24 @@ import {IWithGuardian} from 'solidity-utils/contracts/access-control/interfaces/
 import {Pausable} from 'openzeppelin-contracts/contracts/utils/Pausable.sol';
 import {IERC20} from 'openzeppelin-contracts/contracts/token/ERC20/IERC20.sol';
 import {ERC4626Upgradeable} from 'openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC4626Upgradeable.sol';
+import {ProxyAdmin} from 'openzeppelin-contracts/contracts/proxy/transparent/ProxyAdmin.sol';
+import {ITransparentUpgradeableProxy} from 'openzeppelin-contracts/contracts/proxy/transparent/TransparentUpgradeableProxy.sol';
+import {ERC1967Utils} from 'openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Utils.sol';
+import {IAccessControl} from 'openzeppelin-contracts/contracts/access/IAccessControl.sol';
 import {IsGho} from 'src/contracts/sgho/interfaces/IsGho.sol';
+import {sGhoInstance} from 'src/contracts/sgho/instances/sGhoInstance.sol';
+import {sGhoInstanceStoragePatch} from 'src/contracts/sgho/instances/sGhoInstanceStoragePatch.sol';
 import {StkGhoMigratorBaseTest} from './StkGhoMigratorBase.t.sol';
 import {IStakeTokenGetters} from './StkGhoMigratorHelpers.t.sol';
 
+/// @dev Rate setter of the pre-upgrade sGHO implementation, removed from the current interface
+interface IsGhoLegacy {
+  function setTargetRate(uint16 newRate) external;
+}
+
 contract StkGhoMigratorForkTest is StkGhoMigratorBaseTest {
+  uint256 internal constant FORK_BLOCK = 25430761;
+
   function setUp() public {
     // Skip if RPC_MAINNET env variable is not set.
     string memory rpc = vm.envOr('RPC_MAINNET', string(''));
@@ -20,7 +33,8 @@ contract StkGhoMigratorForkTest is StkGhoMigratorBaseTest {
       vm.skip(true);
       return;
     }
-    vm.createSelectFork(rpc);
+    vm.createSelectFork(rpc, FORK_BLOCK);
+    _upgradeSGho();
     migrator = StkGhoMigrator(
       _deployStkGhoMigrator({initialOwner: ownerMigrator, initialPauseGuardian: pauseGuardian})
     );
@@ -29,6 +43,28 @@ contract StkGhoMigratorForkTest is StkGhoMigratorBaseTest {
     vm.prank(admin);
     STKGHO.setPendingAdmin(CLAIM_HELPER_ROLE, address(migrator));
     migrator.claimHelperRole();
+  }
+
+  /// @dev Upgrades the forked sGHO to the current implementation: checkpoint the index, apply the
+  /// storage patch, then swap to the canonical implementation.
+  function _upgradeSGho() internal {
+    ITransparentUpgradeableProxy proxy = ITransparentUpgradeableProxy(address(SGHO));
+    ProxyAdmin proxyAdmin = ProxyAdmin(
+      address(uint160(uint256(vm.load(address(SGHO), ERC1967Utils.ADMIN_SLOT))))
+    );
+    address proxyAdminOwner = proxyAdmin.owner();
+    IsGho sGho = IsGho(address(SGHO));
+
+    vm.startPrank(proxyAdminOwner);
+    IAccessControl(address(SGHO)).grantRole(sGho.YIELD_MANAGER_ROLE(), proxyAdminOwner);
+    IsGhoLegacy(address(SGHO)).setTargetRate(sGho.targetRate());
+    proxyAdmin.upgradeAndCall(
+      proxy,
+      address(new sGhoInstanceStoragePatch()),
+      abi.encodeCall(sGhoInstanceStoragePatch.initialize, ())
+    );
+    proxyAdmin.upgradeAndCall(proxy, address(new sGhoInstance()), '');
+    vm.stopPrank();
   }
 
   // --- Test Constructor ---
@@ -259,13 +295,11 @@ contract StkGhoMigratorForkTest is StkGhoMigratorBaseTest {
     _migrateAndValidate(user);
   }
 
-  function test_Revert_Migrate_NoSGhoSharesReceived() public {
+  function test_Revert_Migrate_SGhoInvalidShares() public {
     _stake(user, 1);
+    assertEq(SGHO.previewDeposit(STKGHO.previewRedeem(1)), 0, 'non-zero sGHO shares');
 
-    _expectMigrateRevert(
-      user,
-      abi.encodeWithSelector(IStkGhoMigrator.NoSGhoSharesReceived.selector)
-    );
+    _expectMigrateRevert(user, abi.encodeWithSelector(IsGho.InvalidShares.selector));
   }
 
   function test_Revert_NoStkGhoSharesToRedeem() public {

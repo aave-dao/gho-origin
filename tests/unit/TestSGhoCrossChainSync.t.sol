@@ -335,7 +335,9 @@ contract TestSGhoCrossChainSync is TestSGhoBase {
 
     vm.startPrank(actor);
     if (kind == 0) {
-      amount = _min(amount, chain.maxDeposit(actor));
+      // At least the assets for one share, as a deposit for zero shares reverts
+      uint256 oneShare = chain.previewMint(1);
+      amount = _min(amount < oneShare ? oneShare : amount, chain.maxDeposit(actor));
       if (amount > 0) chain.deposit(amount, actor);
     } else if (kind == 1) {
       amount = _min(amount, chain.maxMint(actor));

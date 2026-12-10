@@ -269,14 +269,22 @@ abstract contract sGho is
       return 0;
     }
 
-    uint256 cap = uint256(_getSGhoStorage().supplyCap) * 10 ** decimals();
-    uint256 currentAssets = _convertToAssets(totalSupply(), Math.Rounding.Ceil);
-    return currentAssets >= cap ? 0 : cap - currentAssets;
+    return _maxDeposit(_getCurrentYieldIndex());
   }
 
   /// @inheritdoc IERC4626
   function maxMint(address receiver) public view override returns (uint256) {
-    return convertToShares(maxDeposit(receiver));
+    if (paused()) {
+      return 0;
+    }
+
+    uint256 currentYieldIndex = _getCurrentYieldIndex();
+    return
+      _toShares({
+        assets: _maxDeposit(currentYieldIndex),
+        index: currentYieldIndex,
+        rounding: Math.Rounding.Floor
+      });
   }
 
   /// @inheritdoc IsGho
@@ -310,6 +318,7 @@ abstract contract sGho is
 
   /**
    * @dev Override `ERC4626._deposit`
+   * @dev Reverts with `InvalidShares` if `shares` is zero.
    * @dev Applies a scheduled update that is already effective.
    */
   function _deposit(
@@ -318,12 +327,16 @@ abstract contract sGho is
     uint256 assets,
     uint256 shares
   ) internal override {
+    if (shares == 0) {
+      revert InvalidShares();
+    }
     _applyPendingTargetRate();
     super._deposit({caller: caller, receiver: receiver, assets: assets, shares: shares});
   }
 
   /**
    * @dev Override `ERC4626._withdraw`
+   * @dev Reverts with `InvalidShares` if `shares` is zero.
    * @dev Applies a scheduled update that is already effective.
    */
   function _withdraw(
@@ -333,6 +346,9 @@ abstract contract sGho is
     uint256 assets,
     uint256 shares
   ) internal override {
+    if (shares == 0) {
+      revert InvalidShares();
+    }
     _applyPendingTargetRate();
     super._withdraw({
       caller: caller,
@@ -399,7 +415,7 @@ abstract contract sGho is
   ) internal view virtual override returns (uint256) {
     uint256 currentYieldIndex = _getCurrentYieldIndex();
     if (currentYieldIndex == 0) return 0;
-    return assets.mulDiv(WadRayMath.RAY, currentYieldIndex, rounding);
+    return _toShares({assets: assets, index: currentYieldIndex, rounding: rounding});
   }
 
   /**
@@ -409,8 +425,30 @@ abstract contract sGho is
     uint256 shares,
     Math.Rounding rounding
   ) internal view virtual override returns (uint256) {
-    uint256 currentYieldIndex = _getCurrentYieldIndex();
-    return shares.mulDiv(currentYieldIndex, WadRayMath.RAY, rounding);
+    return _toAssets({shares: shares, index: _getCurrentYieldIndex(), rounding: rounding});
+  }
+
+  /**
+   * @dev Returns the maximum amount of assets that can be deposited at the given yield index.
+   * @dev Returns zero if the remaining assets under the supply cap convert to zero shares.
+   * @param index The yield index, expressed in RAY.
+   */
+  function _maxDeposit(uint256 index) internal view returns (uint256) {
+    uint256 cap = uint256(_getSGhoStorage().supplyCap) * 10 ** decimals();
+    uint256 currentAssets = _toAssets({
+      shares: totalSupply(),
+      index: index,
+      rounding: Math.Rounding.Ceil
+    });
+    if (currentAssets >= cap) {
+      return 0;
+    }
+
+    uint256 maxDepositAssets = cap - currentAssets;
+    return
+      _toShares({assets: maxDepositAssets, index: index, rounding: Math.Rounding.Floor}) == 0
+        ? 0
+        : maxDepositAssets;
   }
 
   /**
@@ -505,5 +543,29 @@ abstract contract sGho is
         base = (base * base) / WadRayMath.RAY;
       }
     }
+  }
+
+  /**
+   * @dev Calculates the amount of shares for the given assets at the given yield index.
+   * @param index The yield index, expressed in RAY.
+   */
+  function _toShares(
+    uint256 assets,
+    uint256 index,
+    Math.Rounding rounding
+  ) internal pure returns (uint256) {
+    return assets.mulDiv(WadRayMath.RAY, index, rounding);
+  }
+
+  /**
+   * @dev Calculates the amount of assets for the given shares at the given yield index.
+   * @param index The yield index, expressed in RAY.
+   */
+  function _toAssets(
+    uint256 shares,
+    uint256 index,
+    Math.Rounding rounding
+  ) internal pure returns (uint256) {
+    return shares.mulDiv(index, WadRayMath.RAY, rounding);
   }
 }

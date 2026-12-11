@@ -55,6 +55,9 @@ persistent ghost poolOf(address) returns address;
 persistent ghost reserveATokenOf(address, address) returns address;
 persistent ghost assetOf(address) returns address;
 
+// PercentageMath.PERCENTAGE_FACTOR, the scale of MAX_SUPPLY_CAP_PERCENT_CHANGE.
+definition PERCENTAGE_FACTOR() returns mathint = 10 ^ 4;
+
 definition isFunding(method f) returns bool =
     f.selector == sig:fundSGho(uint256).selector
     || f.selector == sig:fundSGhoFromAToken(address,uint256).selector
@@ -109,8 +112,8 @@ rule supplyCapChangeIsBounded(env e, uint256 cap) {
 
     mathint change = cap > capBefore ? cap - capBefore : capBefore - cap;
     assert sgho.supplyCap() == cap, "sGho did not store the new cap";
-    // PERCENTAGE_FACTOR is 10^4, and percentMul rounds half up, so the bound allows half a unit more.
-    assert 10^4 * change <= capBefore * MAX_SUPPLY_CAP_PERCENT_CHANGE() + 10^4 / 2,"the cap changed by more than MAX_SUPPLY_CAP_PERCENT_CHANGE";
+    // percentMul rounds half up, so the bound allows half a unit more.
+    assert PERCENTAGE_FACTOR() * change <= capBefore * MAX_SUPPLY_CAP_PERCENT_CHANGE() + PERCENTAGE_FACTOR() / 2,"the cap changed by more than MAX_SUPPLY_CAP_PERCENT_CHANGE";
     assert e.block.timestamp - lastUpdate >= MINIMUM_SUPPLY_CAP_DELAY(), "the cap changed before the minimum delay";
     assert getLastSupplyCapUpdateTimestamp() == e.block.timestamp, "the update time was not recorded";
 }

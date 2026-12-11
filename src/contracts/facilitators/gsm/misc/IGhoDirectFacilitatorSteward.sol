@@ -2,10 +2,10 @@
 pragma solidity ^0.8.0;
 
 /**
- * @title IGhoDirectMinterRevoker
- * @notice Defines the behaviour of a GhoDirectMinterRevoker
+ * @title IGhoDirectFacilitatorSteward
+ * @notice Defines the behaviour of a GhoDirectFacilitatorSteward
  */
-interface IGhoDirectMinterRevoker {
+interface IGhoDirectFacilitatorSteward {
   /**
    * @notice Revokes MINTER_ROLE from an account on a GhoDirectFacilitator
    * @dev Only callable by owner or guardian. Requires DEFAULT_ADMIN_ROLE on the facilitator.

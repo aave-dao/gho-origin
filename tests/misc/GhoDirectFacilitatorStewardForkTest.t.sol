@@ -3,10 +3,10 @@ pragma solidity ^0.8.27;
 
 import {Test} from 'forge-std/Test.sol';
 import {IGhoToken} from 'src/contracts/gho/interfaces/IGhoToken.sol';
-import {GhoDirectMinterRevoker} from 'src/contracts/facilitators/gsm/misc/GhoDirectMinterRevoker.sol';
+import {GhoDirectFacilitatorSteward} from 'src/contracts/facilitators/gsm/misc/GhoDirectFacilitatorSteward.sol';
 import {IGhoDirectFacilitator} from 'src/contracts/facilitators/gsm/interfaces/IGhoDirectFacilitator.sol';
 
-contract GhoDirectMinterRevokerForkTest is Test {
+contract GhoDirectFacilitatorStewardForkTest is Test {
   bytes32 internal constant DEFAULT_ADMIN_ROLE = bytes32(0);
   bytes32 internal constant MINTER_ROLE = keccak256('MINTER_ROLE');
   bytes32 internal constant BURNER_ROLE = keccak256('BURNER_ROLE');
@@ -32,7 +32,7 @@ contract GhoDirectMinterRevokerForkTest is Test {
 
   uint256 internal constant FORK_BLOCK = 26428000;
 
-  GhoDirectMinterRevoker internal revoker;
+  GhoDirectFacilitatorSteward internal steward;
 
   function setUp() public {
     string memory rpc = vm.envOr('RPC_MAINNET', string(''));
@@ -42,11 +42,11 @@ contract GhoDirectMinterRevokerForkTest is Test {
     }
 
     vm.createSelectFork(rpc, FORK_BLOCK);
-    revoker = new GhoDirectMinterRevoker(EXECUTOR_LVL_1, GUARDIAN);
+    steward = new GhoDirectFacilitatorSteward(EXECUTOR_LVL_1, GUARDIAN);
 
     vm.startPrank(EXECUTOR_LVL_1);
-    FACILITATOR_MAINNET_GSMS.grantRole(DEFAULT_ADMIN_ROLE, address(revoker));
-    FACILITATOR_PLASMA_GSMS.grantRole(DEFAULT_ADMIN_ROLE, address(revoker));
+    FACILITATOR_MAINNET_GSMS.grantRole(DEFAULT_ADMIN_ROLE, address(steward));
+    FACILITATOR_PLASMA_GSMS.grantRole(DEFAULT_ADMIN_ROLE, address(steward));
     vm.stopPrank();
   }
 
@@ -54,15 +54,15 @@ contract GhoDirectMinterRevokerForkTest is Test {
     assertTrue(FACILITATOR_PLASMA_GSMS.hasRole(MINTER_ROLE, EXECUTOR_LVL_1));
     assertTrue(FACILITATOR_PLASMA_GSMS.hasRole(BURNER_ROLE, EXECUTOR_LVL_1));
     assertTrue(FACILITATOR_PLASMA_GSMS.hasRole(DEFAULT_ADMIN_ROLE, EXECUTOR_LVL_1));
-    assertTrue(FACILITATOR_PLASMA_GSMS.hasRole(DEFAULT_ADMIN_ROLE, address(revoker)));
+    assertTrue(FACILITATOR_PLASMA_GSMS.hasRole(DEFAULT_ADMIN_ROLE, address(steward)));
 
     vm.prank(EXECUTOR_LVL_1);
-    revoker.revokeMinter(address(FACILITATOR_PLASMA_GSMS), EXECUTOR_LVL_1);
+    steward.revokeMinter(address(FACILITATOR_PLASMA_GSMS), EXECUTOR_LVL_1);
 
     assertFalse(FACILITATOR_PLASMA_GSMS.hasRole(MINTER_ROLE, EXECUTOR_LVL_1));
     assertTrue(FACILITATOR_PLASMA_GSMS.hasRole(BURNER_ROLE, EXECUTOR_LVL_1));
     assertTrue(FACILITATOR_PLASMA_GSMS.hasRole(DEFAULT_ADMIN_ROLE, EXECUTOR_LVL_1));
-    assertTrue(FACILITATOR_PLASMA_GSMS.hasRole(DEFAULT_ADMIN_ROLE, address(revoker)));
+    assertTrue(FACILITATOR_PLASMA_GSMS.hasRole(DEFAULT_ADMIN_ROLE, address(steward)));
   }
 
   function test_RevokeMinterBlocksMint() public {
@@ -74,7 +74,7 @@ contract GhoDirectMinterRevokerForkTest is Test {
     FACILITATOR_MAINNET_GSMS.mint(RISK_COUNCIL, 1 ether);
 
     vm.prank(GUARDIAN);
-    revoker.revokeMinter(address(FACILITATOR_MAINNET_GSMS), RISK_COUNCIL);
+    steward.revokeMinter(address(FACILITATOR_MAINNET_GSMS), RISK_COUNCIL);
 
     // live facilitators use OZ v4 AccessControl string reverts
     vm.expectRevert(
@@ -100,9 +100,9 @@ contract GhoDirectMinterRevokerForkTest is Test {
     assertTrue(FACILITATOR_PLASMA_GSMS.hasRole(MINTER_ROLE, EXECUTOR_LVL_1));
 
     vm.startPrank(GUARDIAN);
-    revoker.revokeMinter(address(FACILITATOR_MAINNET_GSMS), EXECUTOR_LVL_1);
-    revoker.revokeMinter(address(FACILITATOR_MAINNET_GSMS), RISK_COUNCIL);
-    revoker.revokeMinter(address(FACILITATOR_PLASMA_GSMS), EXECUTOR_LVL_1);
+    steward.revokeMinter(address(FACILITATOR_MAINNET_GSMS), EXECUTOR_LVL_1);
+    steward.revokeMinter(address(FACILITATOR_MAINNET_GSMS), RISK_COUNCIL);
+    steward.revokeMinter(address(FACILITATOR_PLASMA_GSMS), EXECUTOR_LVL_1);
     vm.stopPrank();
 
     assertFalse(FACILITATOR_MAINNET_GSMS.hasRole(MINTER_ROLE, EXECUTOR_LVL_1));
@@ -115,28 +115,28 @@ contract GhoDirectMinterRevokerForkTest is Test {
   }
 
   function test_RevertRevokeMinterAfterAdminRevoked() public {
-    assertTrue(FACILITATOR_MAINNET_GSMS.hasRole(DEFAULT_ADMIN_ROLE, address(revoker)));
+    assertTrue(FACILITATOR_MAINNET_GSMS.hasRole(DEFAULT_ADMIN_ROLE, address(steward)));
     assertTrue(FACILITATOR_MAINNET_GSMS.hasRole(MINTER_ROLE, RISK_COUNCIL));
 
     vm.prank(EXECUTOR_LVL_1);
-    FACILITATOR_MAINNET_GSMS.revokeRole(DEFAULT_ADMIN_ROLE, address(revoker));
+    FACILITATOR_MAINNET_GSMS.revokeRole(DEFAULT_ADMIN_ROLE, address(steward));
 
-    assertFalse(FACILITATOR_MAINNET_GSMS.hasRole(DEFAULT_ADMIN_ROLE, address(revoker)));
+    assertFalse(FACILITATOR_MAINNET_GSMS.hasRole(DEFAULT_ADMIN_ROLE, address(steward)));
 
     vm.expectRevert(
       bytes(
         string.concat(
           'AccessControl: account ',
-          vm.toLowercase(vm.toString(address(revoker))),
+          vm.toLowercase(vm.toString(address(steward))),
           ' is missing role ',
           vm.toString(DEFAULT_ADMIN_ROLE)
         )
       )
     );
     vm.prank(GUARDIAN);
-    revoker.revokeMinter(address(FACILITATOR_MAINNET_GSMS), RISK_COUNCIL);
+    steward.revokeMinter(address(FACILITATOR_MAINNET_GSMS), RISK_COUNCIL);
 
     assertTrue(FACILITATOR_MAINNET_GSMS.hasRole(MINTER_ROLE, RISK_COUNCIL));
-    assertFalse(FACILITATOR_MAINNET_GSMS.hasRole(DEFAULT_ADMIN_ROLE, address(revoker)));
+    assertFalse(FACILITATOR_MAINNET_GSMS.hasRole(DEFAULT_ADMIN_ROLE, address(steward)));
   }
 }

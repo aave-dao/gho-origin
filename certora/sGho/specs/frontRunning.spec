@@ -1,10 +1,16 @@
 // Checks whether an earlier user action changes what someone pays or receives on a deposit, mint, withdrawal or redemption.
 // The comparison covers calls that succeed both with and without the earlier action.
 
+// Use the shared rounding model checked in mulDiv_equivalence.spec.
+import "../../gsm/specs/shared/mulDiv_summaries.spec";
+
 methods {
     // Use the same modeled share price in both execution orders whenever the accrual inputs match.
     function sGho._accrueYieldIndex(uint120 index, uint16 rate, uint40 fromTimestamp, uint256 toTimestamp)
         internal returns (uint120) => accrueG(index, rate, fromTimestamp, toTimestamp);
+    // Zero-share calls revert, so the sanity witness needs nonzero shares. OZ's 512-bit mulDiv makes that search time out.
+    function Math.mulDiv(uint256 x, uint256 y, uint256 denominator, Math.Rounding rounding) internal returns (uint256)
+        => mulDivNondetRounding(x, y, denominator, rounding == Math.Rounding.Ceil || rounding == Math.Rounding.Expand);
 }
 
 // Assign a fixed index to each starting index, rate and time interval, including inputs where actual accrual could revert.

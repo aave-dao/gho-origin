@@ -36,6 +36,7 @@ methods {
     function sGho._accrueYieldIndex(uint120 index, uint16 rate, uint40 fromTime, uint256 toTime)
         internal returns (uint120) => modelAccrual(index, rate, fromTime, toTime);
     // Model the conversion's rounding direction and arithmetic reverts.
+    // GhoToken brings a second Math library, so name the vault's rounding type through sGhoHarness.
     function Math.mulDiv(uint256 x, uint256 y, uint256 d, sGhoHarness.Rounding rounding)
         internal returns (uint256) => checkedMulDiv(x, y, d,
             rounding == sGhoHarness.Rounding.Ceil || rounding == sGhoHarness.Rounding.Expand);

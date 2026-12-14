@@ -39,6 +39,8 @@ Every update is limited in two ways:
 - `fundSGhoFromAToken(aToken, amount)`: GHO withdrawn from an Aave v3 pool, using a GHO aToken held by the collector. `aToken` must be the GHO aToken of its own pool.
 - `fundSGhoFromVault(vault, amount)`: GHO withdrawn from an ERC-4626 vault over GHO, such as a static aToken, using shares held by the collector. `vault` cannot be `sGHO` itself. Shares the vault does not burn go back to the collector.
 
+A funding returns to the collector only what it took from it. Tokens the steward already held stay on the steward. `DEFAULT_ADMIN_ROLE` can transfer them out with `rescueToken(token, to, amount)`.
+
 Every funding is limited in two ways:
 
 - At most one funding per `MINIMUM_FUNDING_DELAY` (one day), from any source.

@@ -48,20 +48,6 @@ interface IsGhoSteward {
   event MaxFundingAmountUpdated(address indexed caller, uint256 maxFundingAmount);
 
   /**
-   * @notice Emitted when tokens held by the steward are rescued.
-   * @param caller Message sender, who initiated the rescue
-   * @param token Address of the rescued token
-   * @param to Address receiving the rescued tokens
-   * @param amount Amount of tokens rescued
-   */
-  event TokenRescued(
-    address indexed caller,
-    address indexed token,
-    address indexed to,
-    uint256 amount
-  );
-
-  /**
    * @notice Thrown when a zero address is provided.
    */
   error ZeroAddress();
@@ -160,7 +146,7 @@ interface IsGhoSteward {
    * @notice Withdraws GHO from an Aave pool using an aToken held by the collector, and sends it to `sGHO`.
    * @dev Same access and limits as `fundSGho`.
    * @dev Reverts with `InvalidFundingSource` if `aToken` is not the GHO aToken of its own `POOL`.
-   * @dev Any `aToken` taken from the collector and left after the withdrawal is returned to it.
+   * @dev Any unused `aToken` is returned to the collector.
    * @param aToken GHO aToken held by the collector
    * @param amount Amount of GHO to send
    */
@@ -170,7 +156,7 @@ interface IsGhoSteward {
    * @notice Withdraws GHO from an ERC4626 vault using shares held by the collector, and sends it to `sGHO`.
    * @dev Same access and limits as `fundSGho`.
    * @dev Reverts with `InvalidFundingSource` if `vault` does not have GHO as its `asset`, or is `sGHO`.
-   * @dev Shares taken from the collector and left after the withdrawal are returned to it.
+   * @dev Any unused shares are returned to the collector.
    * @param vault ERC4626 vault over GHO, such as a static aToken or a tokenization spoke
    * @param amount Amount of GHO to send
    */
@@ -183,16 +169,6 @@ interface IsGhoSteward {
    * @param maxFundingAmount New maximum amount of GHO per funding
    */
   function setMaxFundingAmount(uint256 maxFundingAmount) external;
-
-  /**
-   * @notice Transfers tokens held by the steward to `to`.
-   * @dev Only callable by `DEFAULT_ADMIN_ROLE`.
-   * @dev Reverts with `ZeroAddress` if `token` or `to` is the zero address.
-   * @param token Address of the token to rescue
-   * @param to Address receiving the tokens
-   * @param amount Amount of tokens to rescue
-   */
-  function rescueToken(address token, address to, uint256 amount) external;
 
   /**
    * @notice Returns the maximum amount of GHO per funding.

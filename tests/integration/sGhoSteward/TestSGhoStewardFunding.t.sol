@@ -10,6 +10,7 @@ import {IAccessControl} from 'openzeppelin-contracts/contracts/access/IAccessCon
 import {Math} from 'openzeppelin-contracts/contracts/utils/math/Math.sol';
 import {SafeCast} from 'openzeppelin-contracts/contracts/utils/math/SafeCast.sol';
 import {TransparentUpgradeableProxy} from 'openzeppelin-contracts/contracts/proxy/transparent/TransparentUpgradeableProxy.sol';
+import {IRescuableBase} from 'solidity-utils/contracts/utils/interfaces/IRescuableBase.sol';
 import {ICollector} from 'aave-v3-origin/contracts/treasury/ICollector.sol';
 import {IPool} from 'aave-v3-origin/contracts/interfaces/IPool.sol';
 import {IScaledBalanceToken} from 'aave-v3-origin/contracts/interfaces/IScaledBalanceToken.sol';
@@ -151,6 +152,11 @@ contract TestSGhoStewardFunding is Test {
   address internal A_GHO;
   IERC4626 internal STATA_GHO;
   IERC4626 internal VAULT_GHO;
+  IERC4626 internal ROUNDING_UP_VAULT;
+  IERC4626 internal OVER_BURNING_VAULT;
+  IERC4626 internal SHORT_PAYING_VAULT;
+  PartialBurnPool internal PARTIAL_BURN_POOL;
+  IERC20 internal PARTIAL_BURN_A_GHO;
 
   address internal governance = makeAddr('governance');
   address internal riskCouncil = makeAddr('riskCouncil');
@@ -164,6 +170,15 @@ contract TestSGhoStewardFunding is Test {
     A_GHO = AAVE.aToken(address(GHO));
     STATA_GHO = IERC4626(AAVE.stataToken(address(GHO)));
     VAULT_GHO = IERC4626(address(new MockERC4626('Vault GHO', 'vGHO', address(GHO))));
+    ROUNDING_UP_VAULT = IERC4626(address(new RoundingUpVault('Vault GHO', 'rvGHO', address(GHO))));
+    OVER_BURNING_VAULT = IERC4626(
+      address(new OverBurningVault('Vault GHO', 'obGHO', address(GHO)))
+    );
+    SHORT_PAYING_VAULT = IERC4626(
+      address(new ShortPayingVault('Vault GHO', 'spGHO', address(GHO)))
+    );
+    PARTIAL_BURN_POOL = new PartialBurnPool();
+    PARTIAL_BURN_A_GHO = IERC20(address(PARTIAL_BURN_POOL.A_TOKEN()));
 
     SGHO = sGho(
       address(
@@ -211,6 +226,11 @@ contract TestSGhoStewardFunding is Test {
     AAVE.supply(address(GHO), COLLECTOR_FUNDS, COLLECTOR);
     _depositInto(STATA_GHO, COLLECTOR_FUNDS);
     _depositInto(VAULT_GHO, COLLECTOR_FUNDS);
+    _depositInto(ROUNDING_UP_VAULT, COLLECTOR_FUNDS);
+    _depositInto(OVER_BURNING_VAULT, COLLECTOR_FUNDS);
+    _depositInto(SHORT_PAYING_VAULT, COLLECTOR_FUNDS);
+    deal(address(GHO), address(PARTIAL_BURN_POOL), COLLECTOR_FUNDS);
+    PartialBurnAToken(address(PARTIAL_BURN_A_GHO)).mint(COLLECTOR, COLLECTOR_FUNDS);
 
     vm.warp(block.timestamp + 30 days);
   }
@@ -223,7 +243,7 @@ contract TestSGhoStewardFunding is Test {
     amount = bound(amount, 1, COLLECTOR_FUNDS);
     uint256 collectorBefore = GHO.balanceOf(COLLECTOR);
 
-    _assertFunds(address(GHO), amount);
+    _fundAndAssert(address(GHO), amount);
 
     assertEq(collectorBefore - GHO.balanceOf(COLLECTOR), amount, 'collector GHO');
   }
@@ -241,7 +261,7 @@ contract TestSGhoStewardFunding is Test {
       COLLECTOR,
       abi.encodeCall(ICollector.transfer, (IERC20(A_GHO), address(STEWARD), amount))
     );
-    _assertFunds(A_GHO, amount);
+    _fundAndAssert(A_GHO, amount);
 
     assertEq(
       scaledBefore - IScaledBalanceToken(A_GHO).scaledBalanceOf(COLLECTOR),
@@ -269,7 +289,7 @@ contract TestSGhoStewardFunding is Test {
         (IERC20(address(STATA_GHO)), address(STEWARD), expectedShares)
       )
     );
-    _assertFunds(address(STATA_GHO), amount);
+    _fundAndAssert(address(STATA_GHO), amount);
 
     assertEq(sharesBefore - STATA_GHO.balanceOf(COLLECTOR), expectedShares, 'collector shares');
   }
@@ -286,22 +306,24 @@ contract TestSGhoStewardFunding is Test {
         (IERC20(address(VAULT_GHO)), address(STEWARD), expectedShares)
       )
     );
-    _assertFunds(address(VAULT_GHO), amount);
+    _fundAndAssert(address(VAULT_GHO), amount);
 
     assertEq(sharesBefore - VAULT_GHO.balanceOf(COLLECTOR), expectedShares, 'collector shares');
   }
 
   /// @dev A vault may quote more shares than `withdraw` burns; the rest go back to the collector
   function test_fundSGhoFromVault_returnsUnusedShares() external {
-    IERC4626 vault = IERC4626(address(new RoundingUpVault('Vault GHO', 'rvGHO', address(GHO))));
-    _depositInto(vault, COLLECTOR_FUNDS);
     uint256 amount = 1 ether;
-    uint256 sharesBefore = vault.balanceOf(COLLECTOR);
-    uint256 sharesBurned = vault.previewWithdraw(amount) - 1;
+    uint256 sharesBefore = ROUNDING_UP_VAULT.balanceOf(COLLECTOR);
+    uint256 sharesBurned = ROUNDING_UP_VAULT.previewWithdraw(amount) - 1;
 
-    _assertFunds(address(vault), amount);
+    _fundAndAssert(address(ROUNDING_UP_VAULT), amount);
 
-    assertEq(sharesBefore - vault.balanceOf(COLLECTOR), sharesBurned, 'collector shares');
+    assertEq(
+      sharesBefore - ROUNDING_UP_VAULT.balanceOf(COLLECTOR),
+      sharesBurned,
+      'collector shares'
+    );
   }
 
   // ========================================
@@ -315,7 +337,7 @@ contract TestSGhoStewardFunding is Test {
     _sendToSteward(address(GHO), held);
     uint256 collectorBefore = GHO.balanceOf(COLLECTOR);
 
-    _assertFunds(address(GHO), amount);
+    _fundAndAssert(address(GHO), amount);
 
     assertEq(GHO.balanceOf(address(STEWARD)), held, 'steward GHO');
     assertEq(collectorBefore - GHO.balanceOf(COLLECTOR), amount, 'collector GHO');
@@ -337,7 +359,7 @@ contract TestSGhoStewardFunding is Test {
     uint256 scaledBurned = Math.mulDiv(amount, WadRayMath.RAY, index, Math.Rounding.Ceil);
     uint256 collectorGhoBefore = GHO.balanceOf(COLLECTOR);
 
-    _assertFunds(A_GHO, amount);
+    _fundAndAssert(A_GHO, amount);
 
     assertEq(
       IScaledBalanceToken(A_GHO).scaledBalanceOf(address(STEWARD)),
@@ -354,10 +376,7 @@ contract TestSGhoStewardFunding is Test {
 
   /// @dev Only the aTokens the pool did not burn go back to the collector, not the ones the steward held
   function test_fundSGhoFromAToken_returnsUnusedATokens(uint256 held) external {
-    PartialBurnPool pool = new PartialBurnPool();
-    IERC20 aToken = IERC20(address(pool.A_TOKEN()));
-    deal(address(GHO), address(pool), COLLECTOR_FUNDS);
-    PartialBurnAToken(address(aToken)).mint(COLLECTOR, COLLECTOR_FUNDS);
+    IERC20 aToken = PARTIAL_BURN_A_GHO;
     held = bound(held, 0, COLLECTOR_FUNDS);
     PartialBurnAToken(address(aToken)).mint(address(STEWARD), held);
     uint256 amount = 1 ether;
@@ -388,7 +407,7 @@ contract TestSGhoStewardFunding is Test {
     uint256 sharesBefore = STATA_GHO.balanceOf(COLLECTOR);
     uint256 expectedShares = STATA_GHO.previewWithdraw(amount);
 
-    _assertFunds(address(STATA_GHO), amount);
+    _fundAndAssert(address(STATA_GHO), amount);
 
     assertEq(STATA_GHO.balanceOf(address(STEWARD)), stewardSharesBefore, 'steward shares');
     assertEq(sharesBefore - STATA_GHO.balanceOf(COLLECTOR), expectedShares, 'collector shares');
@@ -406,7 +425,7 @@ contract TestSGhoStewardFunding is Test {
     uint256 sharesBefore = VAULT_GHO.balanceOf(COLLECTOR);
     uint256 expectedShares = VAULT_GHO.previewWithdraw(amount);
 
-    _assertFunds(address(VAULT_GHO), amount);
+    _fundAndAssert(address(VAULT_GHO), amount);
 
     assertEq(VAULT_GHO.balanceOf(address(STEWARD)), stewardSharesBefore, 'steward shares');
     assertEq(sharesBefore - VAULT_GHO.balanceOf(COLLECTOR), expectedShares, 'collector shares');
@@ -414,8 +433,7 @@ contract TestSGhoStewardFunding is Test {
 
   /// @dev Only the shares the vault did not burn go back to the collector, not the ones the steward held
   function test_fundSGhoFromVault_returnsUnusedShares_stewardHoldsShares(uint256 held) external {
-    IERC4626 vault = IERC4626(address(new RoundingUpVault('Vault GHO', 'rvGHO', address(GHO))));
-    _depositInto(vault, COLLECTOR_FUNDS);
+    IERC4626 vault = ROUNDING_UP_VAULT;
     held = bound(held, 1, COLLECTOR_FUNDS);
     _depositInto(vault, held, address(STEWARD));
     uint256 amount = 1 ether;
@@ -423,7 +441,7 @@ contract TestSGhoStewardFunding is Test {
     uint256 sharesBefore = vault.balanceOf(COLLECTOR);
     uint256 sharesBurned = vault.previewWithdraw(amount) - 1;
 
-    _assertFunds(address(vault), amount);
+    _fundAndAssert(address(vault), amount);
 
     assertEq(vault.balanceOf(address(STEWARD)), stewardSharesBefore, 'steward shares');
     assertEq(sharesBefore - vault.balanceOf(COLLECTOR), sharesBurned, 'collector shares');
@@ -431,8 +449,7 @@ contract TestSGhoStewardFunding is Test {
 
   /// @dev A vault that burns more shares than it quoted takes them from the steward; nothing goes back
   function test_fundSGhoFromVault_burnsMoreThanQuoted() external {
-    IERC4626 vault = IERC4626(address(new OverBurningVault('Vault GHO', 'obGHO', address(GHO))));
-    _depositInto(vault, COLLECTOR_FUNDS);
+    IERC4626 vault = OVER_BURNING_VAULT;
     _depositInto(vault, 1 ether, address(STEWARD));
     uint256 amount = 1 ether;
     uint256 stewardSharesBefore = vault.balanceOf(address(STEWARD));
@@ -456,7 +473,7 @@ contract TestSGhoStewardFunding is Test {
   function test_fund_sGhoHoldsMoreThanTotalAssets() external {
     deal(address(GHO), address(SGHO), SGHO.totalAssets() * 2);
 
-    _assertFunds(address(GHO), 1 ether);
+    _fundAndAssert(address(GHO), 1 ether);
   }
 
   function test_revert_fund_aboveMaxFundingAmount() external {
@@ -555,12 +572,20 @@ contract TestSGhoStewardFunding is Test {
   }
 
   function test_revert_fundSGhoFromVault_notReceived() external {
-    IERC4626 vault = IERC4626(address(new ShortPayingVault('Vault GHO', 'spGHO', address(GHO))));
-    _depositInto(vault, COLLECTOR_FUNDS);
+    vm.expectRevert(IsGhoSteward.FundingNotReceived.selector);
+    vm.prank(riskCouncil);
+    STEWARD.fundSGhoFromVault(address(SHORT_PAYING_VAULT), 1 ether);
+  }
+
+  /// @dev A funding reverts if the collector transfer sends no GHO to sGHO
+  function test_revert_fundSGho_notReceived(uint256 held) external {
+    held = bound(held, 0, COLLECTOR_FUNDS);
+    _sendToSteward(address(GHO), held);
+    vm.mockCall(COLLECTOR, abi.encodeCall(ICollector.transfer, (GHO, address(SGHO), 1 ether)), '');
 
     vm.expectRevert(IsGhoSteward.FundingNotReceived.selector);
     vm.prank(riskCouncil);
-    STEWARD.fundSGhoFromVault(address(vault), 1 ether);
+    STEWARD.fundSGho(1 ether);
   }
 
   function test_revert_fund_stewardNotFundsAdmin() external {
@@ -634,7 +659,7 @@ contract TestSGhoStewardFunding is Test {
   // RESCUE
   // ========================================
 
-  function test_rescueToken(uint256 held, uint256 amount) external {
+  function test_emergencyTokenTransfer(uint256 held, uint256 amount) external {
     held = bound(held, 1, COLLECTOR_FUNDS);
     amount = bound(amount, 0, held);
     _sendToSteward(address(GHO), held);
@@ -642,9 +667,9 @@ contract TestSGhoStewardFunding is Test {
     uint256 sGhoBefore = GHO.balanceOf(address(SGHO));
 
     vm.expectEmit(address(STEWARD));
-    emit IsGhoSteward.TokenRescued(governance, address(GHO), user, amount);
+    emit IRescuableBase.ERC20Rescued(governance, address(GHO), user, amount);
     vm.prank(governance);
-    STEWARD.rescueToken(address(GHO), user, amount);
+    STEWARD.emergencyTokenTransfer(address(GHO), user, amount);
 
     assertEq(GHO.balanceOf(user), amount, 'recipient GHO');
     assertEq(GHO.balanceOf(address(STEWARD)), held - amount, 'steward GHO');
@@ -652,7 +677,7 @@ contract TestSGhoStewardFunding is Test {
     assertEq(GHO.balanceOf(address(SGHO)), sGhoBefore, 'sGHO GHO');
   }
 
-  function test_rescueToken_vaultShares(uint256 held, uint256 amount) external {
+  function test_emergencyTokenTransfer_vaultShares(uint256 held, uint256 amount) external {
     held = bound(held, 1, COLLECTOR_FUNDS);
     _sendToSteward(address(VAULT_GHO), held);
     uint256 stewardSharesBefore = VAULT_GHO.balanceOf(address(STEWARD));
@@ -660,30 +685,48 @@ contract TestSGhoStewardFunding is Test {
     uint256 collectorBefore = VAULT_GHO.balanceOf(COLLECTOR);
 
     vm.expectEmit(address(STEWARD));
-    emit IsGhoSteward.TokenRescued(governance, address(VAULT_GHO), user, amount);
+    emit IRescuableBase.ERC20Rescued(governance, address(VAULT_GHO), user, amount);
     vm.prank(governance);
-    STEWARD.rescueToken(address(VAULT_GHO), user, amount);
+    STEWARD.emergencyTokenTransfer(address(VAULT_GHO), user, amount);
 
     assertEq(VAULT_GHO.balanceOf(user), amount, 'recipient shares');
     assertEq(VAULT_GHO.balanceOf(address(STEWARD)), stewardSharesBefore - amount, 'steward shares');
     assertEq(VAULT_GHO.balanceOf(COLLECTOR), collectorBefore, 'collector shares');
   }
 
+  /// @dev An amount above the balance transfers the balance
+  function test_emergencyTokenTransfer_amountGreaterThanBalance(
+    uint256 held,
+    uint256 amount
+  ) external {
+    held = bound(held, 1, COLLECTOR_FUNDS);
+    amount = bound(amount, held + 1, type(uint256).max);
+    _sendToSteward(address(GHO), held);
+
+    vm.expectEmit(address(STEWARD));
+    emit IRescuableBase.ERC20Rescued(governance, address(GHO), user, held);
+    vm.prank(governance);
+    STEWARD.emergencyTokenTransfer(address(GHO), user, amount);
+
+    assertEq(GHO.balanceOf(user), held, 'recipient GHO');
+    assertEq(GHO.balanceOf(address(STEWARD)), 0, 'steward GHO');
+  }
+
   /// @dev Shares the steward held before a funding are still there to rescue after it
-  function test_rescueToken_afterFunding(uint256 held) external {
+  function test_emergencyTokenTransfer_afterFunding(uint256 held) external {
     held = bound(held, 1, COLLECTOR_FUNDS);
     _sendToSteward(address(VAULT_GHO), held);
     uint256 stewardSharesBefore = VAULT_GHO.balanceOf(address(STEWARD));
-    _assertFunds(address(VAULT_GHO), 1 ether);
+    _fundAndAssert(address(VAULT_GHO), 1 ether);
 
     vm.prank(governance);
-    STEWARD.rescueToken(address(VAULT_GHO), user, stewardSharesBefore);
+    STEWARD.emergencyTokenTransfer(address(VAULT_GHO), user, stewardSharesBefore);
 
     assertEq(VAULT_GHO.balanceOf(user), stewardSharesBefore, 'recipient shares');
     assertEq(VAULT_GHO.balanceOf(address(STEWARD)), 0, 'steward shares');
   }
 
-  function test_revert_rescueToken_notAdmin(address caller) external {
+  function test_revert_emergencyTokenTransfer_notAdmin(address caller) external {
     vm.assume(caller != governance);
     _sendToSteward(address(GHO), 1 ether);
 
@@ -695,11 +738,11 @@ contract TestSGhoStewardFunding is Test {
       )
     );
     vm.prank(caller);
-    STEWARD.rescueToken(address(GHO), user, 1 ether);
+    STEWARD.emergencyTokenTransfer(address(GHO), user, 1 ether);
   }
 
   /// @dev The manager roles do not allow a rescue
-  function test_revert_rescueToken_riskCouncil() external {
+  function test_revert_emergencyTokenTransfer_riskCouncil() external {
     _sendToSteward(address(GHO), 1 ether);
 
     vm.expectRevert(
@@ -710,21 +753,52 @@ contract TestSGhoStewardFunding is Test {
       )
     );
     vm.prank(riskCouncil);
-    STEWARD.rescueToken(address(GHO), user, 1 ether);
+    STEWARD.emergencyTokenTransfer(address(GHO), user, 1 ether);
   }
 
-  function test_revert_rescueToken_zeroToken() external {
-    vm.expectRevert(IsGhoSteward.ZeroAddress.selector);
-    vm.prank(governance);
-    STEWARD.rescueToken(address(0), user, 1 ether);
+  function test_maxRescue(uint256 heldGho, uint256 heldShares) external {
+    assertEq(STEWARD.maxRescue(address(GHO)), 0, 'max GHO, empty');
+
+    heldGho = bound(heldGho, 1, COLLECTOR_FUNDS);
+    heldShares = bound(heldShares, 1, COLLECTOR_FUNDS);
+    _sendToSteward(address(GHO), heldGho);
+    _sendToSteward(address(VAULT_GHO), heldShares);
+
+    assertEq(STEWARD.maxRescue(address(GHO)), heldGho, 'max GHO');
+    assertEq(
+      STEWARD.maxRescue(address(VAULT_GHO)),
+      VAULT_GHO.balanceOf(address(STEWARD)),
+      'max shares'
+    );
   }
 
-  function test_revert_rescueToken_zeroRecipient() external {
-    _sendToSteward(address(GHO), 1 ether);
+  function test_emergencyEtherTransfer(uint256 held, uint256 amount) external {
+    held = bound(held, 1, 1_000 ether);
+    amount = bound(amount, 0, held);
+    vm.deal(address(STEWARD), held);
 
-    vm.expectRevert(IsGhoSteward.ZeroAddress.selector);
+    vm.expectEmit(address(STEWARD));
+    emit IRescuableBase.NativeTokensRescued(governance, user, amount);
     vm.prank(governance);
-    STEWARD.rescueToken(address(GHO), address(0), 1 ether);
+    STEWARD.emergencyEtherTransfer(user, amount);
+
+    assertEq(user.balance, amount, 'recipient native');
+    assertEq(address(STEWARD).balance, held - amount, 'steward native');
+  }
+
+  function test_revert_emergencyEtherTransfer_notAdmin(address caller) external {
+    vm.assume(caller != governance);
+    vm.deal(address(STEWARD), 1 ether);
+
+    vm.expectRevert(
+      abi.encodeWithSelector(
+        IAccessControl.AccessControlUnauthorizedAccount.selector,
+        caller,
+        STEWARD.DEFAULT_ADMIN_ROLE()
+      )
+    );
+    vm.prank(caller);
+    STEWARD.emergencyEtherTransfer(user, 1 ether);
   }
 
   // ========================================
@@ -733,7 +807,7 @@ contract TestSGhoStewardFunding is Test {
 
   /// @dev Funds `amount` from `source` and checks sGHO received exactly that, the steward's
   /// balances did not move, and the funding is recorded
-  function _assertFunds(address source, uint256 amount) internal {
+  function _fundAndAssert(address source, uint256 amount) internal {
     uint256 sGhoBefore = GHO.balanceOf(address(SGHO));
     uint256 stewardGhoBefore = GHO.balanceOf(address(STEWARD));
     uint256 stewardSourceBefore = IERC20(source).balanceOf(address(STEWARD));

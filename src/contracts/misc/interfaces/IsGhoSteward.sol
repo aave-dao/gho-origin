@@ -89,6 +89,11 @@ interface IsGhoSteward {
   error FundingNotReceived();
 
   /**
+   * @notice Thrown when the aToken or vault burns more than the collector sent to this contract.
+   */
+  error FundingSourceOverdrawn();
+
+  /**
    * @notice Thrown when the maximum funding amount is already set to the given value.
    */
   error MaxFundingAmountUnchanged();

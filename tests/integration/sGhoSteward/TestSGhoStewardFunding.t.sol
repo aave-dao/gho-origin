@@ -33,11 +33,11 @@ contract FakeAToken {
   }
 }
 
-/// @dev GHO aToken of a `PartialBurnPool`
-contract PartialBurnAToken is ERC20 {
+/// @dev GHO aToken of a `PartialBurnPool` or an `OverBurningPool`
+contract MockPoolAToken is ERC20 {
   address public immutable POOL;
 
-  constructor() ERC20('Partial Burn aGHO', 'pbaGHO') {
+  constructor() ERC20('Mock Pool aGHO', 'mpaGHO') {
     POOL = msg.sender;
   }
 
@@ -53,10 +53,10 @@ contract PartialBurnAToken is ERC20 {
 
 /// @dev Burns one aToken less than `amount` on `withdraw`
 contract PartialBurnPool {
-  PartialBurnAToken public immutable A_TOKEN;
+  MockPoolAToken public immutable A_TOKEN;
 
   constructor() {
-    A_TOKEN = new PartialBurnAToken();
+    A_TOKEN = new MockPoolAToken();
   }
 
   function getReserveAToken(address) external view returns (address) {
@@ -65,6 +65,25 @@ contract PartialBurnPool {
 
   function withdraw(address asset, uint256 amount, address to) external returns (uint256) {
     A_TOKEN.burn(msg.sender, amount - 1);
+    IERC20(asset).transfer(to, amount);
+    return amount;
+  }
+}
+
+/// @dev Burns one aToken more than `amount` on `withdraw`
+contract OverBurningPool {
+  MockPoolAToken public immutable A_TOKEN;
+
+  constructor() {
+    A_TOKEN = new MockPoolAToken();
+  }
+
+  function getReserveAToken(address) external view returns (address) {
+    return address(A_TOKEN);
+  }
+
+  function withdraw(address asset, uint256 amount, address to) external returns (uint256) {
+    A_TOKEN.burn(msg.sender, amount + 1);
     IERC20(asset).transfer(to, amount);
     return amount;
   }
@@ -157,6 +176,8 @@ contract TestSGhoStewardFunding is Test {
   IERC4626 internal SHORT_PAYING_VAULT;
   PartialBurnPool internal PARTIAL_BURN_POOL;
   IERC20 internal PARTIAL_BURN_A_GHO;
+  OverBurningPool internal OVER_BURNING_POOL;
+  IERC20 internal OVER_BURNING_A_GHO;
 
   address internal governance = makeAddr('governance');
   address internal riskCouncil = makeAddr('riskCouncil');
@@ -179,6 +200,8 @@ contract TestSGhoStewardFunding is Test {
     );
     PARTIAL_BURN_POOL = new PartialBurnPool();
     PARTIAL_BURN_A_GHO = IERC20(address(PARTIAL_BURN_POOL.A_TOKEN()));
+    OVER_BURNING_POOL = new OverBurningPool();
+    OVER_BURNING_A_GHO = IERC20(address(OVER_BURNING_POOL.A_TOKEN()));
 
     SGHO = sGho(
       address(
@@ -230,7 +253,9 @@ contract TestSGhoStewardFunding is Test {
     _depositInto(OVER_BURNING_VAULT, COLLECTOR_FUNDS);
     _depositInto(SHORT_PAYING_VAULT, COLLECTOR_FUNDS);
     deal(address(GHO), address(PARTIAL_BURN_POOL), COLLECTOR_FUNDS);
-    PartialBurnAToken(address(PARTIAL_BURN_A_GHO)).mint(COLLECTOR, COLLECTOR_FUNDS);
+    MockPoolAToken(address(PARTIAL_BURN_A_GHO)).mint(COLLECTOR, COLLECTOR_FUNDS);
+    deal(address(GHO), address(OVER_BURNING_POOL), COLLECTOR_FUNDS);
+    MockPoolAToken(address(OVER_BURNING_A_GHO)).mint(COLLECTOR, COLLECTOR_FUNDS);
 
     vm.warp(block.timestamp + 30 days);
   }
@@ -378,7 +403,7 @@ contract TestSGhoStewardFunding is Test {
   function test_fundSGhoFromAToken_returnsUnusedATokens(uint256 held) external {
     IERC20 aToken = PARTIAL_BURN_A_GHO;
     held = bound(held, 0, COLLECTOR_FUNDS);
-    PartialBurnAToken(address(aToken)).mint(address(STEWARD), held);
+    MockPoolAToken(address(aToken)).mint(address(STEWARD), held);
     uint256 amount = 1 ether;
     uint256 sGhoBefore = GHO.balanceOf(address(SGHO));
 
@@ -391,6 +416,16 @@ contract TestSGhoStewardFunding is Test {
     assertEq(aToken.balanceOf(address(STEWARD)), held, 'steward aGHO');
     assertEq(COLLECTOR_FUNDS - aToken.balanceOf(COLLECTOR), amount - 1, 'collector aGHO');
     assertEq(GHO.balanceOf(address(STEWARD)), 0, 'steward GHO');
+  }
+
+  /// @dev A funding reverts if the pool burns more aTokens than `amount`, even if the steward holds aTokens
+  function test_revert_fundSGhoFromAToken_burnsMoreThanAmount(uint256 held) external {
+    held = bound(held, 1, COLLECTOR_FUNDS);
+    MockPoolAToken(address(OVER_BURNING_A_GHO)).mint(address(STEWARD), held);
+
+    vm.expectRevert(IsGhoSteward.FundingSourceOverdrawn.selector);
+    vm.prank(riskCouncil);
+    STEWARD.fundSGhoFromAToken(address(OVER_BURNING_A_GHO), 1 ether);
   }
 
   /// @dev Static aToken shares the steward held before the funding stay on it
@@ -447,22 +482,14 @@ contract TestSGhoStewardFunding is Test {
     assertEq(sharesBefore - vault.balanceOf(COLLECTOR), sharesBurned, 'collector shares');
   }
 
-  /// @dev A vault that burns more shares than it quoted takes them from the steward; nothing goes back
-  function test_fundSGhoFromVault_burnsMoreThanQuoted() external {
-    IERC4626 vault = OVER_BURNING_VAULT;
-    _depositInto(vault, 1 ether, address(STEWARD));
-    uint256 amount = 1 ether;
-    uint256 stewardSharesBefore = vault.balanceOf(address(STEWARD));
-    uint256 sharesBefore = vault.balanceOf(COLLECTOR);
-    uint256 sharesQuoted = vault.previewWithdraw(amount);
-    uint256 sGhoBefore = GHO.balanceOf(address(SGHO));
+  /// @dev A funding reverts if the vault burns more shares than it quoted, even if the steward holds shares
+  function test_revert_fundSGhoFromVault_burnsMoreThanQuoted(uint256 held) external {
+    held = bound(held, 1, COLLECTOR_FUNDS);
+    _depositInto(OVER_BURNING_VAULT, held, address(STEWARD));
 
+    vm.expectRevert(IsGhoSteward.FundingSourceOverdrawn.selector);
     vm.prank(riskCouncil);
-    STEWARD.fundSGhoFromVault(address(vault), amount);
-
-    assertEq(GHO.balanceOf(address(SGHO)) - sGhoBefore, amount, 'sGHO GHO');
-    assertEq(stewardSharesBefore - vault.balanceOf(address(STEWARD)), 1, 'steward shares');
-    assertEq(sharesBefore - vault.balanceOf(COLLECTOR), sharesQuoted, 'collector shares');
+    STEWARD.fundSGhoFromVault(address(OVER_BURNING_VAULT), 1 ether);
   }
 
   // ========================================

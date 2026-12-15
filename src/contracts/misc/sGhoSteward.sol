@@ -252,8 +252,9 @@ contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
 
   /**
    * @dev Reverts with `FundingNotReceived` if sGho received less than `ghoAmount`.
+   * @dev Reverts with `FundingSourceOverdrawn` if this contract holds less `source` than `sourceBalanceBefore`.
    * @dev Returns any unused `source` to the collector.
-   * @param source Token taken from the collector
+   * @param source Token the collector sent
    * @param sourceBalanceBefore The `source` held by this contract before the funding
    * @param ghoAmount Amount of GHO funded
    * @param ghoBalanceBefore The GHO held by sGho before the funding
@@ -269,6 +270,9 @@ contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
     }
 
     uint256 sourceBalance = IERC20(source).balanceOf(address(this));
+    if (sourceBalance < sourceBalanceBefore) {
+      revert FundingSourceOverdrawn();
+    }
     if (sourceBalance > sourceBalanceBefore) {
       IERC20(source).safeTransfer(address(COLLECTOR), sourceBalance - sourceBalanceBefore);
     }

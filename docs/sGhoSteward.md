@@ -46,4 +46,4 @@ Every funding is limited in two ways:
 - At most one funding per `MINIMUM_FUNDING_DELAY` (one day), from any source.
 - At most `getMaxFundingAmount()` per funding. It is set at deployment, and only `DEFAULT_ADMIN_ROLE` can change it.
 
-A funding reverts if `sGHO` receives less GHO than `amount`.
+A funding reverts if `sGHO` receives less GHO than `amount`, or if the aToken or vault burns more than the collector sent to the steward.

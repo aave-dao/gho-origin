@@ -6,12 +6,12 @@
 
 ## Roles
 
-| Role                      | Can                                      |
-| :------------------------ | :--------------------------------------- |
-| `DEFAULT_ADMIN_ROLE`      | Grant and revoke every role              |
-| `RATE_MANAGER_ROLE`       | Set, schedule or cancel the `targetRate` |
-| `SUPPLY_CAP_MANAGER_ROLE` | Set the `supplyCap`                      |
-| `FUNDING_MANAGER_ROLE`    | Fund `sGHO` from the collector           |
+| Role                      | Can                                                          |
+| :------------------------ | :----------------------------------------------------------- |
+| `DEFAULT_ADMIN_ROLE`      | Grant and revoke every role, rescue tokens and native tokens |
+| `RATE_MANAGER_ROLE`       | Set, schedule or cancel the `targetRate`                     |
+| `SUPPLY_CAP_MANAGER_ROLE` | Set the `supplyCap`                                          |
+| `FUNDING_MANAGER_ROLE`    | Fund `sGHO` from the collector                               |
 
 The constructor grants only `DEFAULT_ADMIN_ROLE`, to the owner. The admin grants every other role afterwards. The steward needs `YIELD_MANAGER_ROLE` and `RATE_CANCELLER_ROLE` on `sGHO`, and `FUNDS_ADMIN_ROLE` on the collector.
 
@@ -35,13 +35,15 @@ Every update is limited in two ways:
 
 `sGHO` pays yield out of the GHO it holds, so the DAO keeps it funded. The steward sends GHO from the collector to `sGHO`, from one of three sources:
 
-- `fundSGho(amount)`: GHO held by the collector.
-- `fundSGhoFromAToken(aToken, amount)`: GHO withdrawn from an Aave v3 pool, using a GHO aToken held by the collector. `aToken` must be the GHO aToken of its own pool.
-- `fundSGhoFromVault(vault, amount)`: GHO withdrawn from an ERC-4626 vault over GHO, such as a static aToken, using shares held by the collector. `vault` cannot be `sGHO` itself. Shares the vault does not burn go back to the collector.
+- `fundSGho(ghoAmount)`: GHO held by the collector.
+- `fundSGhoFromAToken(aToken, ghoAmount)`: GHO withdrawn from an Aave v3 pool, using a GHO aToken held by the collector. `aToken` must be the GHO aToken of its own pool.
+- `fundSGhoFromVault(vault, ghoAmount)`: GHO withdrawn from an ERC-4626 vault with GHO as its `asset`, such as a static aToken, using shares held by the collector. `vault` cannot be `sGHO` itself. Shares the vault does not burn go back to the collector.
+
+Only the unused part of what a funding pulls from the collector is returned. Any balance the steward held beforehand is unaffected, and `DEFAULT_ADMIN_ROLE` can recover it with `emergencyTokenTransfer`, or `emergencyEtherTransfer` for the native token.
 
 Every funding is limited in two ways:
 
 - At most one funding per `MINIMUM_FUNDING_DELAY` (one day), from any source.
 - At most `getMaxFundingAmount()` per funding. It is set at deployment, and only `DEFAULT_ADMIN_ROLE` can change it.
 
-A funding reverts if `sGHO` receives less GHO than `amount`.
+A funding reverts if `sGHO` receives less GHO than `ghoAmount`, or if the aToken or vault burns more than the collector sent to the steward.

@@ -6,6 +6,7 @@ import {SafeCast} from 'openzeppelin-contracts/contracts/utils/math/SafeCast.sol
 import {IERC20} from 'openzeppelin-contracts/contracts/token/ERC20/IERC20.sol';
 import {ProxyAdmin} from 'openzeppelin-contracts/contracts/proxy/transparent/ProxyAdmin.sol';
 import {ITransparentUpgradeableProxy} from 'openzeppelin-contracts/contracts/proxy/transparent/TransparentUpgradeableProxy.sol';
+import {TransparentUpgradeableProxy} from 'openzeppelin-contracts/contracts/proxy/transparent/TransparentUpgradeableProxy.sol';
 import {Initializable} from 'openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol';
 import {ERC4626Upgradeable} from 'openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC4626Upgradeable.sol';
 import {IsGho} from 'src/contracts/sgho/interfaces/IsGho.sol';
@@ -58,13 +59,16 @@ contract sGhoInstanceStoragePatchForkTest is Test {
   }
 
   /// @dev Swaps the implementation for the storage patch (atomic with its `initialize`).
-  function _patch() internal {
+  function _patch(uint256 yieldIndex, uint256 lastUpdate) internal {
     address newImpl = address(new sGhoInstanceStoragePatch());
     vm.prank(OWNER);
     ProxyAdmin(PROXY_ADMIN).upgradeAndCall(
       ITransparentUpgradeableProxy(PROXY),
       newImpl,
-      abi.encodeCall(sGhoInstanceStoragePatch.initialize, ())
+      abi.encodeCall(
+        sGhoInstanceStoragePatch.initialize,
+        (yieldIndex.toUint120(), lastUpdate.toUint40())
+      )
     );
   }
 
@@ -75,11 +79,11 @@ contract sGhoInstanceStoragePatchForkTest is Test {
     ProxyAdmin(PROXY_ADMIN).upgradeAndCall(ITransparentUpgradeableProxy(PROXY), newImpl, '');
   }
 
-  /// @dev Mirrors the governance upgrade: checkpoint the index, apply the storage patch, then
-  /// swap to the canonical implementation.
+  /// @dev Checkpoints the index, applies the storage patch with that checkpoint, then swaps to the
+  /// canonical implementation.
   function _upgrade() internal {
     _checkpoint();
-    _patch();
+    _patch(sgho.yieldIndex(), sgho.lastUpdate());
     _finalize();
   }
 
@@ -92,7 +96,7 @@ contract sGhoInstanceStoragePatchForkTest is Test {
     uint16 targetRateBefore = sgho.targetRate();
     uint256 supplyCapBefore = sgho.supplyCap(); // asset terms in the old layout
 
-    _patch();
+    _patch(yieldIndexBefore, lastUpdateBefore);
 
     // Every affected field survives the upgrade unchanged (supplyCap is converted to whole units)
     assertEq(sgho.yieldIndex(), yieldIndexBefore, 'yieldIndex changed');
@@ -186,22 +190,100 @@ contract sGhoInstanceStoragePatchForkTest is Test {
     ProxyAdmin(PROXY_ADMIN).upgradeAndCall(
       ITransparentUpgradeableProxy(PROXY),
       newImpl,
-      abi.encodeCall(sGhoInstanceStoragePatch.initialize, ())
+      abi.encodeCall(
+        sGhoInstanceStoragePatch.initialize,
+        (yieldIndexBefore.toUint120(), lastUpdateBefore.toUint40())
+      )
     );
   }
 
-  function test_fork_patch_revertsIfIndexNotCheckpointed() external onlyForked {
-    // Move past the last checkpoint so the patch must refuse to migrate
-    vm.warp(block.timestamp + 1);
+  /// @dev A checkpoint read before the upgrade is written as is, and the index compounds from it
+  function test_fork_patch_pastCheckpoint() external onlyForked {
+    _assertPastCheckpoint(0);
+    _assertPastCheckpoint(1 hours);
+    _assertPastCheckpoint(6 days);
+    _assertPastCheckpoint(30 days);
+  }
 
-    address newImpl = address(new sGhoInstanceStoragePatch());
-    vm.prank(OWNER);
-    vm.expectRevert(sGhoInstanceStoragePatch.YieldIndexNotCheckpointed.selector);
-    ProxyAdmin(PROXY_ADMIN).upgradeAndCall(
-      ITransparentUpgradeableProxy(PROXY),
-      newImpl,
-      abi.encodeCall(sGhoInstanceStoragePatch.initialize, ())
+  function test_fork_patch_revertsIfLastUpdateInFuture() external onlyForked {
+    uint256 yieldIndex = sgho.yieldIndex();
+
+    _expectPatchRevert(yieldIndex, block.timestamp + 1, IsGho.InvalidLastUpdate.selector);
+    _expectPatchRevert(yieldIndex, 0, IsGho.InvalidLastUpdate.selector);
+  }
+
+  /// @dev The previous index accrues linearly since its checkpoint, and the new index cannot start below it
+  function test_fork_patch_revertsIfBelowAccruedYieldIndex() external onlyForked {
+    vm.warp(block.timestamp + 6 days);
+    uint256 accruedIndex = sgho.convertToAssets(1e27);
+
+    _expectPatchRevert(
+      accruedIndex - 1,
+      block.timestamp,
+      sGhoInstanceStoragePatch.YieldIndexDecreased.selector
     );
+    _patch(accruedIndex, block.timestamp);
+    assertEq(sgho.convertToAssets(1e27), accruedIndex, 'index');
+  }
+
+  function test_fork_patch_revertsIfYieldIndexDecreased() external onlyForked {
+    _checkpoint();
+    uint256 yieldIndex = sgho.yieldIndex();
+
+    _expectPatchRevert(
+      yieldIndex - 1,
+      block.timestamp,
+      sGhoInstanceStoragePatch.YieldIndexDecreased.selector
+    );
+    _patch(yieldIndex, block.timestamp);
+    assertEq(sgho.yieldIndex(), yieldIndex, 'yieldIndex');
+  }
+
+  /// @dev A new instance initialized with the same checkpoint and rate schedule has the same index
+  function test_fork_patch_alignsWithNewInstance() external onlyForked {
+    uint256 yieldIndex = sgho.yieldIndex();
+    uint256 lastUpdate = sgho.lastUpdate();
+    uint16 rate = sgho.targetRate();
+    vm.warp(block.timestamp + 5 days);
+
+    _patch(yieldIndex, lastUpdate);
+    _finalize();
+    sGhoInstance newInstance = sGhoInstance(
+      address(
+        new TransparentUpgradeableProxy(
+          address(new sGhoInstance()),
+          address(this),
+          abi.encodeCall(
+            sGhoInstance.initialize,
+            (sgho.asset(), 0, address(this), yieldIndex.toUint120(), lastUpdate.toUint40(), rate)
+          )
+        )
+      )
+    );
+
+    uint40 effectiveAt = (block.timestamp + 2 days).toUint40();
+    vm.startPrank(OWNER);
+    sgho.grantRole(sgho.YIELD_MANAGER_ROLE(), OWNER);
+    sgho.setTargetRate(440, effectiveAt);
+    vm.stopPrank();
+    vm.warp(block.timestamp + 1 hours);
+    newInstance.grantRole(newInstance.YIELD_MANAGER_ROLE(), address(this));
+    newInstance.setTargetRate(440, effectiveAt);
+
+    uint256 ray = 1e27;
+    assertEq(
+      newInstance.convertToAssets(ray),
+      sgho.convertToAssets(ray),
+      'index before effectiveAt'
+    );
+    vm.warp(effectiveAt + 1 days);
+    assertEq(
+      newInstance.convertToAssets(ray),
+      sgho.convertToAssets(ray),
+      'index after effectiveAt'
+    );
+    vm.warp(effectiveAt + 365 days);
+    assertEq(newInstance.convertToAssets(ray), sgho.convertToAssets(ray), 'index after a year');
   }
 
   function test_fork_upgrade_initializeLocked() external onlyForked {
@@ -288,6 +370,40 @@ contract sGhoInstanceStoragePatchForkTest is Test {
 
     assertEq(assets, expected, 'redeem returned unexpected assets');
     assertEq(IERC20(sgho.asset()).balanceOf(HOLDER), ghoBefore + assets, 'GHO not received');
+  }
+
+  /// @dev Patches with the checkpoint stored `elapsed` seconds before the upgrade, then checks it
+  function _assertPastCheckpoint(uint256 elapsed) internal {
+    uint256 snapshot = vm.snapshotState();
+    uint256 yieldIndex = sgho.yieldIndex();
+    uint256 lastUpdate = sgho.lastUpdate();
+    uint16 rate = sgho.targetRate();
+    vm.warp(block.timestamp + elapsed);
+    uint256 previousIndex = sgho.convertToAssets(1e27);
+
+    _patch(yieldIndex, lastUpdate);
+
+    assertEq(sgho.yieldIndex(), yieldIndex, 'yieldIndex');
+    assertEq(sgho.lastUpdate(), lastUpdate, 'lastUpdate');
+    assertEq(sgho.targetRate(), rate, 'targetRate');
+    uint256 index = SGhoYieldMath.accrue(yieldIndex, rate, block.timestamp - lastUpdate);
+    assertEq(sgho.convertToAssets(1e27), index, 'index not compounded from the checkpoint');
+    assertGe(index, previousIndex, 'index decreased');
+    vm.revertToState(snapshot);
+  }
+
+  function _expectPatchRevert(uint256 yieldIndex, uint256 lastUpdate, bytes4 selector) internal {
+    address newImpl = address(new sGhoInstanceStoragePatch());
+    vm.prank(OWNER);
+    vm.expectRevert(selector);
+    ProxyAdmin(PROXY_ADMIN).upgradeAndCall(
+      ITransparentUpgradeableProxy(PROXY),
+      newImpl,
+      abi.encodeCall(
+        sGhoInstanceStoragePatch.initialize,
+        (yieldIndex.toUint120(), lastUpdate.toUint40())
+      )
+    );
   }
 
   /// @dev Reads OpenZeppelin's initialized version from its ERC-7201 `Initializable` slot

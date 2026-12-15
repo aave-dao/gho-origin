@@ -7,6 +7,7 @@ import {Ownable} from 'openzeppelin-contracts/contracts/access/Ownable.sol';
 import {IWithGuardian} from 'solidity-utils/contracts/access-control/interfaces/IWithGuardian.sol';
 import {Pausable} from 'openzeppelin-contracts/contracts/utils/Pausable.sol';
 import {IERC20} from 'openzeppelin-contracts/contracts/token/ERC20/IERC20.sol';
+import {SafeCast} from 'openzeppelin-contracts/contracts/utils/math/SafeCast.sol';
 import {ERC4626Upgradeable} from 'openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC4626Upgradeable.sol';
 import {ProxyAdmin} from 'openzeppelin-contracts/contracts/proxy/transparent/ProxyAdmin.sol';
 import {ITransparentUpgradeableProxy} from 'openzeppelin-contracts/contracts/proxy/transparent/TransparentUpgradeableProxy.sol';
@@ -24,6 +25,8 @@ interface IsGhoLegacy {
 }
 
 contract StkGhoMigratorForkTest is StkGhoMigratorBaseTest {
+  using SafeCast for uint256;
+
   uint256 internal constant FORK_BLOCK = 25430761;
 
   function setUp() public {
@@ -61,7 +64,10 @@ contract StkGhoMigratorForkTest is StkGhoMigratorBaseTest {
     proxyAdmin.upgradeAndCall(
       proxy,
       address(new sGhoInstanceStoragePatch()),
-      abi.encodeCall(sGhoInstanceStoragePatch.initialize, ())
+      abi.encodeCall(
+        sGhoInstanceStoragePatch.initialize,
+        (sGho.yieldIndex().toUint120(), sGho.lastUpdate().toUint40())
+      )
     );
     proxyAdmin.upgradeAndCall(proxy, address(new sGhoInstance()), '');
     vm.stopPrank();

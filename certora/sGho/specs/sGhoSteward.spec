@@ -1,7 +1,7 @@
 // A compromised steward role is limited by delays and bounds.
 // A rate update starts at least MINIMUM_RATE_DELAY later, and the current rate does not change in the call.
 // A supply cap update changes the cap by at most MAX_SUPPLY_CAP_PERCENT_CHANGE, up or down, once per MINIMUM_SUPPLY_CAP_DELAY.
-// Funding caps the requested amount, enforces MINIMUM_FUNDING_DELAY, and leaves no source tokens on the steward.
+// Funding caps the requested amount, enforces MINIMUM_FUNDING_DELAY, and leaves the steward's own source balance unchanged.
 // sGho gains at least the requested GHO on every route and exactly that amount on fundSGho.
 // Each entrypoint reverts for a sender without its role, and only the admin path moves maxFundingAmount.
 // A zero funding, an unchanged rate or cap, and an invalid funding source revert.
@@ -119,14 +119,16 @@ rule supplyCapChangeIsBounded(env e, uint256 cap) {
 }
 
 /// Each funding route sends at most maxFundingAmount, only after MINIMUM_FUNDING_DELAY,
-/// gives sGho at least the amount, and returns all of the source token to the collector.
+/// gives sGho at least the amount, and leaves the steward's own balance of the source token unchanged.
 /// fundSGho moves exactly the amount from the collector to sGho.
 rule fundingRespectsLimits(method f, env e, uint256 amount) filtered { f -> isFunding(f) } {
     mathint maxAmount = getMaxFundingAmount();
     mathint lastFunding = getLastFundingTimestamp();
     mathint sGhoBalance = gho.balanceOf(sgho);
     mathint collectorGho = gho.balanceOf(collector);
-    mathint stewardGho = gho.balanceOf(currentContract);
+    mathint stewardSource = f.selector == sig:fundSGho(uint256).selector
+        ? gho.balanceOf(currentContract)
+        : token.balanceOf(currentContract);
 
     // The aToken and the vault are plain ERC20 tokens here, so a leftover can be read and is not a GHO balance.
     if (f.selector == sig:fundSGho(uint256).selector) {
@@ -137,7 +139,7 @@ rule fundingRespectsLimits(method f, env e, uint256 amount) filtered { f -> isFu
         fundSGhoFromVault(e, token, amount);
     }
 
-    mathint leftover = f.selector == sig:fundSGho(uint256).selector
+    mathint stewardSourceAfter = f.selector == sig:fundSGho(uint256).selector
         ? gho.balanceOf(currentContract)
         : token.balanceOf(currentContract);
 
@@ -146,11 +148,11 @@ rule fundingRespectsLimits(method f, env e, uint256 amount) filtered { f -> isFu
     assert getLastFundingTimestamp() == e.block.timestamp, "the funding time was not recorded";
     assert gho.balanceOf(sgho) >= sGhoBalance + amount, "sGho received less than the amount";
     // Only fundSGho has no havoced call after the collector transfer, so only it can be checked exactly.
-    // GHO donated to the steward before the call goes back to the collector.
     assert f.selector == sig:fundSGho(uint256).selector =>
-        gho.balanceOf(collector) == collectorGho - amount + stewardGho && gho.balanceOf(sgho) == sGhoBalance + amount,
+        gho.balanceOf(collector) == collectorGho - amount && gho.balanceOf(sgho) == sGhoBalance + amount,
         "the collector did not send exactly the amount";
-    assert leftover == 0, "source tokens stayed on the steward";
+    // Unused source tokens go back to the collector, and a call that burns more than the collector sent reverts.
+    assert stewardSourceAfter == stewardSource, "the steward's own source balance changed";
 }
 
 /// Only setSupplyCap moves the supply cap delay, only a funding moves the funding delay,
@@ -221,8 +223,9 @@ rule invalidFundingSourceReverts(env e, address vault, address aToken, uint256 a
 /// Across successful non-funding calls, only setSupplyCap can change sGho's supply cap.
 /// Only setTargetRate or cancelTargetRate can change the stored pending schedule.
 /// The current rate at the call timestamp stays unchanged.
+/// emergencyEtherTransfer is excluded, since the admin picks its recipient, which can run any code.
 rule entrypointMovesOnlyItsParameter(method f, env e, calldataarg args)
-    filtered { f -> !f.isView && !isFunding(f) } 
+    filtered { f -> !f.isView && !isFunding(f) && f.selector != sig:emergencyEtherTransfer(address,uint256).selector }
 {
     uint256 capBefore = sgho.supplyCap();
     uint40 pendingAtBefore = sgho.storedPendingRateEffectiveAt();

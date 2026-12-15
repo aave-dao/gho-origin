@@ -75,8 +75,9 @@ rule depositMintsExactShares(env e, uint256 assets, address receiver) {
     // The receiver's balance is part of total supply, so minting to it cannot overflow it.
     require receiverShares <= supply, "Receiver's balance is part of total supply";
     mathint callerGho = gho.balanceOf(e.msg.sender);
+    mathint vaultGho = gho.balanceOf(currentContract);
     // Two distinct GHO balances sum to at most the total supply, so a transfer between them cannot overflow.
-    require e.msg.sender != currentContract => callerGho + gho.balanceOf(currentContract) <= max_uint256, "Two distinct GHO balances fit in uint256";
+    require e.msg.sender != currentContract => callerGho + vaultGho <= max_uint256, "Two distinct GHO balances fit in uint256";
 
     mathint shares = deposit(e, assets, receiver);
 
@@ -86,6 +87,8 @@ rule depositMintsExactShares(env e, uint256 assets, address receiver) {
     assert balanceOf(receiver) == receiverShares + shares && totalSupply() == supply + shares, "the receiver's shares are minted";
     // Check that the caller pays exactly the requested GHO.
     assert gho.balanceOf(e.msg.sender) == callerGho - (e.msg.sender == currentContract ? 0 : assets), "the caller pays the requested GHO";
+    // Check that the vault receives exactly the requested GHO.
+    assert gho.balanceOf(currentContract) == vaultGho + (e.msg.sender == currentContract ? 0 : assets), "the vault receives the requested GHO";
 }
 
 /// A mint mints the requested shares to the receiver and takes their value rounded up from the caller.
@@ -98,6 +101,9 @@ rule mintMintsExactShares(env e, uint256 shares, address receiver) {
     // The receiver's balance is part of total supply, so minting to it cannot overflow it.
     require receiverShares <= supply, "Receiver's balance is part of total supply";
     mathint callerGho = gho.balanceOf(e.msg.sender);
+    mathint vaultGho = gho.balanceOf(currentContract);
+    // Two distinct GHO balances sum to at most the total supply, so a transfer between them cannot overflow.
+    require e.msg.sender != currentContract => callerGho + vaultGho <= max_uint256, "Two distinct GHO balances fit in uint256";
 
     mathint assets = mint(e, shares, receiver);
 
@@ -107,6 +113,8 @@ rule mintMintsExactShares(env e, uint256 shares, address receiver) {
     assert balanceOf(receiver) == receiverShares + shares && totalSupply() == supply + shares, "the receiver's shares are minted";
     // Check that the caller pays exactly the charged GHO.
     assert gho.balanceOf(e.msg.sender) == callerGho - (e.msg.sender == currentContract ? 0 : assets), "the caller pays the charged GHO";
+    // Check that the vault receives exactly the charged GHO.
+    assert gho.balanceOf(currentContract) == vaultGho + (e.msg.sender == currentContract ? 0 : assets), "the vault receives the charged GHO";
 }
 
 /// A withdrawal burns from the owner the fewest shares that cover the requested GHO.

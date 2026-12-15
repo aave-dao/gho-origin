@@ -122,7 +122,7 @@ rule supplyCapChangeIsBounded(env e, uint256 cap) {
     assert getLastSupplyCapUpdateTimestamp() == e.block.timestamp, "the update time was not recorded";
 }
 
-/// Each funding route sends at most maxFundingAmount, only after MINIMUM_FUNDING_DELAY,
+/// Each funding route requests at most maxFundingAmount, only after MINIMUM_FUNDING_DELAY,
 /// gives sGho at least the amount, and leaves the steward's own balance of the source token unchanged.
 /// fundSGho moves exactly the amount from the collector to sGho.
 rule fundingRespectsLimits(method f, env e, uint256 amount) filtered { f -> isFunding(f) } {

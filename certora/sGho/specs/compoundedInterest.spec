@@ -3,6 +3,7 @@
 // A call that does not revert fits in uint120, for elapsed below 2^ELAPSED_BITS.
 // The call reverts exactly when end is before start, rate * elapsed overflows, or the accrual guard trips, for elapsed below 2^ELAPSED_BITS.
 // From the same start, a later end never gives a smaller growth factor, for elapsed below 2^ELAPSED_BITS.
+// The loop returns exactly what a model of its iterations returns, for elapsed below 2^ELAPSED_BITS.
 // One iteration of a model of the loop keeps two runs in order of elapsed.
 // One iteration of a model of the loop keeps its products below 2^256 and its result below uint120, as the z3 script does.
 
@@ -15,6 +16,32 @@ definition ELAPSED_BITS() returns mathint = 4;
 definition RAY() returns mathint = 10 ^ 27;
 definition SECONDS_PER_YEAR() returns mathint = 365 * 24 * 3600;
 definition MAX_ACCRUAL_EXPONENT() returns mathint = 21;
+
+// One iteration of the loop in _calculateCompoundedInterest, not rounded to uint256.
+// loopMatchesModel checks them against the contract. The loopIteration rules reason about them.
+definition stepResult(mathint result, mathint base, bool bitSet) returns mathint =
+    bitSet ? (result * base) / RAY() : result;
+definition stepBase(mathint base) returns mathint = (base * base) / RAY();
+
+// Run the model for the ELAPSED_BITS lowest bits of elapsed, one line per bit.
+function modelGrowth(mathint rate, mathint elapsed) returns mathint {
+    mathint base0 = RAY() + rate / SECONDS_PER_YEAR();
+    mathint result0 = stepResult(RAY(), base0, elapsed % 2 == 1);
+    mathint base1 = stepBase(base0);
+    mathint result1 = stepResult(result0, base1, (elapsed / 2) % 2 == 1);
+    mathint base2 = stepBase(base1);
+    mathint result2 = stepResult(result1, base2, (elapsed / 4) % 2 == 1);
+    mathint base3 = stepBase(base2);
+    return stepResult(result2, base3, (elapsed / 8) % 2 == 1);
+}
+
+/// A call that does not revert returns exactly what the model returns, so the model's iteration is the contract's.
+/// A change to the loop body fails here. Bounded: elapsed < 2^ELAPSED_BITS, which runs every line of the loop.
+rule loopMatchesModel(uint256 rate, uint40 start, uint256 end) {
+    require start <= end && end - start < 2 ^ ELAPSED_BITS(), "Bounded exponent: the loop runs at most ELAPSED_BITS times";
+
+    assert calculateCompoundedInterest(rate, start, end) == modelGrowth(rate, end - start), "the loop and its model disagree";
+}
 
 /// From the same start, a later end never gives a smaller growth factor. Bounded: elapsed < 2^ELAPSED_BITS.
 rule growthMonotoneInTime(uint256 rate, uint40 start, uint256 end1, uint256 end2) {
@@ -37,11 +64,11 @@ rule loopIterationKeepsOrder(mathint result1, mathint processed1, bool bit1,math
     require 0 <= processed1 && processed1 < step && 0 <= processed2 && processed2 < step,"Processed seconds come from the bits below step";
     require processed1 <= processed2 => result1 <= result2, "Invariant: order of the two runs";
 
-    mathint newResult1 = bit1 ? (result1 * base) / RAY : result1;
-    mathint newResult2 = bit2 ? (result2 * base) / RAY : result2;
+    mathint newResult1 = stepResult(result1, base, bit1);
+    mathint newResult2 = stepResult(result2, base, bit2);
     mathint newProcessed1 = bit1 ? processed1 + step : processed1;
     mathint newProcessed2 = bit2 ? processed2 + step : processed2;
-    mathint newBase = (base * base) / RAY;
+    mathint newBase = stepBase(base);
 
     assert RAY <= newResult1 && newResult1 <= newBase, "first run left the invariant";
     assert RAY <= newResult2 && newResult2 <= newBase, "second run left the invariant";
@@ -75,8 +102,8 @@ rule loopIterationStaysBounded(mathint result, mathint base, mathint processed, 
 
     bool bitSet = m % 2 == 1;
     bool loopContinues = m / 2 != 0;
-    mathint nextResult = bitSet ? (result * base) / RAY : result;
-    mathint nextBase = (base * base) / RAY;
+    mathint nextResult = stepResult(result, base, bitSet);
+    mathint nextBase = stepBase(base);
 
     assert bitSet => result * base <= max_uint256, "result * base overflows";
     assert loopContinues => base * base <= max_uint256, "base * base overflows";

@@ -9,7 +9,7 @@
 using sGhoHarness as sgho;
 using DummyERC20A as gho;
 using DummyERC20B as token;
-using CollectorMock as collector;
+using Collector as collector;
 
 methods {
     function getMaxFundingAmount() external returns (uint256) envfree;
@@ -46,6 +46,10 @@ methods {
     // A callee without a steward role cannot change steward state, as onlyRoleHolderCalls shows.
     // A callee with a role could only make calls that its role already allows, so role holders are trusted not to be funding sources.
     unresolved external in _._ => DISPATCH [] default HAVOC_ECF;
+
+    // The Collector sends ETH only for its ETH placeholder token. sGho and the steward cannot receive ETH,
+    // so that transfer reverts. Model it as a transfer that moves nothing.
+    function Address.sendValue(address, uint256) internal => NONDET;
 
     function _.balanceOf(address) external => DISPATCHER(true);
     function _.transfer(address, uint256) external => DISPATCHER(true);

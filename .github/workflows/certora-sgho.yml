@@ -43,6 +43,7 @@ jobs:
             certora/sGho/conf/exactAmounts.conf
             certora/sGho/conf/rounding.conf
             certora/sGho/conf/sGhoSteward.conf
+            certora/sGho/conf/sGhoStewardFunding.conf
             certora/sGho/conf/sGhoYieldIndex.conf
             certora/sGho/conf/zeroShare.conf
           solc-versions: 0.8.27

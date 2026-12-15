@@ -19,8 +19,8 @@ persistent ghost growth(uint256, uint40, uint256) returns uint120 {
     // Exactly RAY over zero elapsed time: compoundedInterest.spec : zeroElapsedIsRay.
     axiom forall uint256 r. forall uint40 s. forall uint256 t. t == s => growth(r, s, t) == 10 ^ 27;
     // A later end never gives less: compoundedInterest.spec : growthMonotoneInTime below 2^4 elapsed, loopIterationKeepsOrder
-    // above, with loopIterationStaysBounded for the absence of overflow. The start state, the early return and the link
-    // from both lemmas to the contract loop are not machine-checked.
+    // above, with loopIterationStaysBounded for the absence of overflow. loopMatchesModel checks the iteration that both
+    // lemmas use against the contract loop below 2^4 elapsed. The induction over more iterations is not machine-checked.
     axiom forall uint256 r. forall uint40 s. forall uint256 t1. forall uint256 t2.
         t1 <= t2 => growth(r, s, t1) <= growth(r, s, t2);
 }

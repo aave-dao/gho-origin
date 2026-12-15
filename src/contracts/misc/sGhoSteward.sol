@@ -5,6 +5,8 @@ import {AccessControl} from 'openzeppelin-contracts/contracts/access/AccessContr
 import {IERC20} from 'openzeppelin-contracts/contracts/token/ERC20/IERC20.sol';
 import {IERC4626} from 'openzeppelin-contracts/contracts/interfaces/IERC4626.sol';
 import {SafeERC20} from 'openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol';
+import {RescuableACL} from 'solidity-utils/contracts/utils/RescuableACL.sol';
+import {RescuableBase, IRescuableBase} from 'solidity-utils/contracts/utils/RescuableBase.sol';
 import {ICollector} from 'aave-v3-origin/contracts/treasury/ICollector.sol';
 import {IPool} from 'aave-v3-origin/contracts/interfaces/IPool.sol';
 import {AToken} from 'aave-v3-origin/contracts/protocol/tokenization/AToken.sol';
@@ -18,7 +20,7 @@ import {IsGhoSteward} from 'src/contracts/misc/interfaces/IsGhoSteward.sol';
  * @notice Helper contract for managing rate and supply cap parameters for sGho, and for funding
  * sGho with GHO from the collector.
  */
-contract sGhoSteward is AccessControl, IsGhoSteward {
+contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
   using SafeERC20 for IERC20;
   using PercentageMath for uint256;
 
@@ -133,47 +135,65 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
   }
 
   /// @inheritdoc IsGhoSteward
-  function fundSGho(uint256 amount) external onlyRole(FUNDING_MANAGER_ROLE) {
-    uint256 balanceBefore = _validateFunding(amount);
+  function fundSGho(uint256 ghoAmount) external onlyRole(FUNDING_MANAGER_ROLE) {
+    uint256 ghoBalanceBefore = _validateFunding(ghoAmount);
 
-    COLLECTOR.transfer(GHO, address(SGHO), amount);
+    uint256 sourceBalanceBefore = GHO.balanceOf(address(this));
+    COLLECTOR.transfer(GHO, address(SGHO), ghoAmount);
 
-    _finalizeFunding({source: address(GHO), amount: amount, balanceBefore: balanceBefore});
+    _finalizeFunding({
+      source: address(GHO),
+      sourceBalanceBefore: sourceBalanceBefore,
+      ghoAmount: ghoAmount,
+      ghoBalanceBefore: ghoBalanceBefore
+    });
   }
 
   /// @inheritdoc IsGhoSteward
   function fundSGhoFromAToken(
     address aToken,
-    uint256 amount
+    uint256 ghoAmount
   ) external onlyRole(FUNDING_MANAGER_ROLE) {
-    uint256 balanceBefore = _validateFunding(amount);
+    uint256 ghoBalanceBefore = _validateFunding(ghoAmount);
 
     IPool pool = AToken(aToken).POOL();
     if (pool.getReserveAToken(address(GHO)) != aToken) {
       revert InvalidFundingSource();
     }
 
-    COLLECTOR.transfer(IERC20(aToken), address(this), amount);
-    pool.withdraw({asset: address(GHO), amount: amount, to: address(SGHO)});
+    uint256 sourceBalanceBefore = IERC20(aToken).balanceOf(address(this));
+    COLLECTOR.transfer(IERC20(aToken), address(this), ghoAmount);
+    pool.withdraw({asset: address(GHO), amount: ghoAmount, to: address(SGHO)});
 
-    _finalizeFunding({source: aToken, amount: amount, balanceBefore: balanceBefore});
+    _finalizeFunding({
+      source: aToken,
+      sourceBalanceBefore: sourceBalanceBefore,
+      ghoAmount: ghoAmount,
+      ghoBalanceBefore: ghoBalanceBefore
+    });
   }
 
   /// @inheritdoc IsGhoSteward
   function fundSGhoFromVault(
     address vault,
-    uint256 amount
+    uint256 ghoAmount
   ) external onlyRole(FUNDING_MANAGER_ROLE) {
-    uint256 balanceBefore = _validateFunding(amount);
+    uint256 ghoBalanceBefore = _validateFunding(ghoAmount);
 
     if (vault == address(SGHO) || IERC4626(vault).asset() != address(GHO)) {
       revert InvalidFundingSource();
     }
 
-    COLLECTOR.transfer(IERC20(vault), address(this), IERC4626(vault).previewWithdraw(amount));
-    IERC4626(vault).withdraw({assets: amount, receiver: address(SGHO), owner: address(this)});
+    uint256 sourceBalanceBefore = IERC20(vault).balanceOf(address(this));
+    COLLECTOR.transfer(IERC20(vault), address(this), IERC4626(vault).previewWithdraw(ghoAmount));
+    IERC4626(vault).withdraw({assets: ghoAmount, receiver: address(SGHO), owner: address(this)});
 
-    _finalizeFunding({source: vault, amount: amount, balanceBefore: balanceBefore});
+    _finalizeFunding({
+      source: vault,
+      sourceBalanceBefore: sourceBalanceBefore,
+      ghoAmount: ghoAmount,
+      ghoBalanceBefore: ghoBalanceBefore
+    });
   }
 
   /// @inheritdoc IsGhoSteward
@@ -184,6 +204,13 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
 
     _maxFundingAmount = maxFundingAmount;
     emit MaxFundingAmountUpdated(msg.sender, maxFundingAmount);
+  }
+
+  /// @inheritdoc IRescuableBase
+  function maxRescue(
+    address erc20Token
+  ) public view override(IRescuableBase, RescuableBase) returns (uint256) {
+    return IERC20(erc20Token).balanceOf(address(this));
   }
 
   /// @inheritdoc IsGhoSteward
@@ -204,17 +231,17 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
   /**
    * @dev Validates the funding against `MINIMUM_FUNDING_DELAY` and the maximum funding amount.
    * @dev Records the funding timestamp.
-   * @param amount Amount of GHO to fund
+   * @param ghoAmount Amount of GHO to fund
    * @return The GHO held by sGho before the funding
    */
-  function _validateFunding(uint256 amount) internal returns (uint256) {
+  function _validateFunding(uint256 ghoAmount) internal returns (uint256) {
     if (block.timestamp - _lastFundingTimestamp < MINIMUM_FUNDING_DELAY) {
       revert DebounceNotRespected();
     }
-    if (amount == 0) {
+    if (ghoAmount == 0) {
       revert InvalidAmount();
     }
-    if (amount > _maxFundingAmount) {
+    if (ghoAmount > _maxFundingAmount) {
       revert FundingAmountExceeded(_maxFundingAmount);
     }
 
@@ -224,22 +251,37 @@ contract sGhoSteward is AccessControl, IsGhoSteward {
   }
 
   /**
-   * @dev Reverts with `FundingNotReceived` if sGho received less than `amount`.
-   * @dev Returns any `source` left on this contract to the collector.
-   * @param source Token taken from the collector
-   * @param amount Amount of GHO funded
-   * @param balanceBefore The GHO held by sGho before the funding
+   * @dev Reverts with `FundingNotReceived` if sGho received less than `ghoAmount`.
+   * @dev Reverts with `FundingSourceOverdrawn` if this contract holds less `source` than `sourceBalanceBefore`.
+   * @dev Returns any unused `source` to the collector.
+   * @param source Token the collector sent
+   * @param sourceBalanceBefore The `source` held by this contract before the funding
+   * @param ghoAmount Amount of GHO funded
+   * @param ghoBalanceBefore The GHO held by sGho before the funding
    */
-  function _finalizeFunding(address source, uint256 amount, uint256 balanceBefore) internal {
-    if (GHO.balanceOf(address(SGHO)) < balanceBefore + amount) {
+  function _finalizeFunding(
+    address source,
+    uint256 sourceBalanceBefore,
+    uint256 ghoAmount,
+    uint256 ghoBalanceBefore
+  ) internal {
+    if (GHO.balanceOf(address(SGHO)) < ghoBalanceBefore + ghoAmount) {
       revert FundingNotReceived();
     }
 
-    uint256 leftover = IERC20(source).balanceOf(address(this));
-    if (leftover != 0) {
-      IERC20(source).safeTransfer(address(COLLECTOR), leftover);
+    uint256 sourceBalance = IERC20(source).balanceOf(address(this));
+    if (sourceBalance < sourceBalanceBefore) {
+      revert FundingSourceOverdrawn();
+    }
+    if (sourceBalance > sourceBalanceBefore) {
+      IERC20(source).safeTransfer(address(COLLECTOR), sourceBalance - sourceBalanceBefore);
     }
 
-    emit SGhoFunded(msg.sender, source, amount);
+    emit SGhoFunded(msg.sender, source, ghoAmount);
+  }
+
+  /// @dev Overrides RescuableACL `_checkRescueGuardian` function to require `DEFAULT_ADMIN_ROLE`.
+  function _checkRescueGuardian() internal view override {
+    _checkRole(DEFAULT_ADMIN_ROLE);
   }
 }

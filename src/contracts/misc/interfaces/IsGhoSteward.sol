@@ -36,9 +36,9 @@ interface IsGhoSteward {
    * @notice Emitted when `sGHO` is funded with GHO from the collector.
    * @param caller Message sender, who initiated the funding
    * @param source Token taken from the collector: GHO, a GHO aToken or a GHO ERC4626 vault share
-   * @param amount Amount of GHO sent to `sGHO`
+   * @param ghoAmount Amount of GHO sent to `sGHO`
    */
-  event SGhoFunded(address indexed caller, address indexed source, uint256 amount);
+  event SGhoFunded(address indexed caller, address indexed source, uint256 ghoAmount);
 
   /**
    * @notice Emitted when the maximum funding amount is updated.
@@ -89,6 +89,11 @@ interface IsGhoSteward {
   error FundingNotReceived();
 
   /**
+   * @notice Thrown when the aToken or vault burns more than the collector sent to this contract.
+   */
+  error FundingSourceOverdrawn();
+
+  /**
    * @notice Thrown when the maximum funding amount is already set to the given value.
    */
   error MaxFundingAmountUnchanged();
@@ -137,30 +142,30 @@ interface IsGhoSteward {
    * @dev Only callable by `FUNDING_MANAGER_ROLE`.
    * @dev This contract needs `FUNDS_ADMIN_ROLE` on the collector.
    * @dev Reverts with `DebounceNotRespected` if called within `MINIMUM_FUNDING_DELAY` of the last funding.
-   * @dev Reverts with `FundingAmountExceeded` if `amount` exceeds the maximum funding amount.
-   * @param amount Amount of GHO to send
+   * @dev Reverts with `FundingAmountExceeded` if `ghoAmount` exceeds the maximum funding amount.
+   * @param ghoAmount Amount of GHO to send
    */
-  function fundSGho(uint256 amount) external;
+  function fundSGho(uint256 ghoAmount) external;
 
   /**
    * @notice Withdraws GHO from an Aave pool using an aToken held by the collector, and sends it to `sGHO`.
    * @dev Same access and limits as `fundSGho`.
    * @dev Reverts with `InvalidFundingSource` if `aToken` is not the GHO aToken of its own `POOL`.
-   * @dev Any `aToken` left after the withdrawal is returned to the collector.
+   * @dev Any unused `aToken` is returned to the collector.
    * @param aToken GHO aToken held by the collector
-   * @param amount Amount of GHO to send
+   * @param ghoAmount Amount of GHO to send
    */
-  function fundSGhoFromAToken(address aToken, uint256 amount) external;
+  function fundSGhoFromAToken(address aToken, uint256 ghoAmount) external;
 
   /**
    * @notice Withdraws GHO from an ERC4626 vault using shares held by the collector, and sends it to `sGHO`.
    * @dev Same access and limits as `fundSGho`.
    * @dev Reverts with `InvalidFundingSource` if `vault` does not have GHO as its `asset`, or is `sGHO`.
-   * @dev Shares left after the withdrawal are returned to the collector.
-   * @param vault ERC4626 vault over GHO, such as a static aToken or a tokenization spoke
-   * @param amount Amount of GHO to send
+   * @dev Any unused shares are returned to the collector.
+   * @param vault ERC4626 vault with GHO as its `asset`, such as a static aToken or a tokenization spoke
+   * @param ghoAmount Amount of GHO to send
    */
-  function fundSGhoFromVault(address vault, uint256 amount) external;
+  function fundSGhoFromVault(address vault, uint256 ghoAmount) external;
 
   /**
    * @notice Updates the maximum amount of GHO per funding.

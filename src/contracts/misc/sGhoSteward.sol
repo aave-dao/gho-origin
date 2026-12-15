@@ -135,16 +135,16 @@ contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
   }
 
   /// @inheritdoc IsGhoSteward
-  function fundSGho(uint256 amount) external onlyRole(FUNDING_MANAGER_ROLE) {
-    uint256 ghoBalanceBefore = _validateFunding(amount);
+  function fundSGho(uint256 ghoAmount) external onlyRole(FUNDING_MANAGER_ROLE) {
+    uint256 ghoBalanceBefore = _validateFunding(ghoAmount);
 
     uint256 sourceBalanceBefore = GHO.balanceOf(address(this));
-    COLLECTOR.transfer(GHO, address(SGHO), amount);
+    COLLECTOR.transfer(GHO, address(SGHO), ghoAmount);
 
     _finalizeFunding({
       source: address(GHO),
       sourceBalanceBefore: sourceBalanceBefore,
-      ghoAmount: amount,
+      ghoAmount: ghoAmount,
       ghoBalanceBefore: ghoBalanceBefore
     });
   }
@@ -152,9 +152,9 @@ contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
   /// @inheritdoc IsGhoSteward
   function fundSGhoFromAToken(
     address aToken,
-    uint256 amount
+    uint256 ghoAmount
   ) external onlyRole(FUNDING_MANAGER_ROLE) {
-    uint256 ghoBalanceBefore = _validateFunding(amount);
+    uint256 ghoBalanceBefore = _validateFunding(ghoAmount);
 
     IPool pool = AToken(aToken).POOL();
     if (pool.getReserveAToken(address(GHO)) != aToken) {
@@ -162,13 +162,13 @@ contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
     }
 
     uint256 sourceBalanceBefore = IERC20(aToken).balanceOf(address(this));
-    COLLECTOR.transfer(IERC20(aToken), address(this), amount);
-    pool.withdraw({asset: address(GHO), amount: amount, to: address(SGHO)});
+    COLLECTOR.transfer(IERC20(aToken), address(this), ghoAmount);
+    pool.withdraw({asset: address(GHO), amount: ghoAmount, to: address(SGHO)});
 
     _finalizeFunding({
       source: aToken,
       sourceBalanceBefore: sourceBalanceBefore,
-      ghoAmount: amount,
+      ghoAmount: ghoAmount,
       ghoBalanceBefore: ghoBalanceBefore
     });
   }
@@ -176,22 +176,22 @@ contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
   /// @inheritdoc IsGhoSteward
   function fundSGhoFromVault(
     address vault,
-    uint256 amount
+    uint256 ghoAmount
   ) external onlyRole(FUNDING_MANAGER_ROLE) {
-    uint256 ghoBalanceBefore = _validateFunding(amount);
+    uint256 ghoBalanceBefore = _validateFunding(ghoAmount);
 
     if (vault == address(SGHO) || IERC4626(vault).asset() != address(GHO)) {
       revert InvalidFundingSource();
     }
 
     uint256 sourceBalanceBefore = IERC20(vault).balanceOf(address(this));
-    COLLECTOR.transfer(IERC20(vault), address(this), IERC4626(vault).previewWithdraw(amount));
-    IERC4626(vault).withdraw({assets: amount, receiver: address(SGHO), owner: address(this)});
+    COLLECTOR.transfer(IERC20(vault), address(this), IERC4626(vault).previewWithdraw(ghoAmount));
+    IERC4626(vault).withdraw({assets: ghoAmount, receiver: address(SGHO), owner: address(this)});
 
     _finalizeFunding({
       source: vault,
       sourceBalanceBefore: sourceBalanceBefore,
-      ghoAmount: amount,
+      ghoAmount: ghoAmount,
       ghoBalanceBefore: ghoBalanceBefore
     });
   }
@@ -231,17 +231,17 @@ contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
   /**
    * @dev Validates the funding against `MINIMUM_FUNDING_DELAY` and the maximum funding amount.
    * @dev Records the funding timestamp.
-   * @param amount Amount of GHO to fund
+   * @param ghoAmount Amount of GHO to fund
    * @return The GHO held by sGho before the funding
    */
-  function _validateFunding(uint256 amount) internal returns (uint256) {
+  function _validateFunding(uint256 ghoAmount) internal returns (uint256) {
     if (block.timestamp - _lastFundingTimestamp < MINIMUM_FUNDING_DELAY) {
       revert DebounceNotRespected();
     }
-    if (amount == 0) {
+    if (ghoAmount == 0) {
       revert InvalidAmount();
     }
-    if (amount > _maxFundingAmount) {
+    if (ghoAmount > _maxFundingAmount) {
       revert FundingAmountExceeded(_maxFundingAmount);
     }
 

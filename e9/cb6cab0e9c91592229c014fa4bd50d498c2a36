@@ -1,0 +1,49 @@
+certora/sGho/conf/sGhoSteward.conf
+  s_3ac7e60bd238cf::t_8f694837bf1339 5,12
+certora/sGho/specs/sGhoStewardFunding.spec
+  s_3ac7e60bd238cf::t_8c89293e9baf89 39-40
+  s_3ac7e60bd238cf::t_80f2e0cca4698d 1-34,41-82
+  s_bfd4e43071a5a4::t_298692e1b03af6 35-38
+certora/sGho/harness/PoolMock.sol
+  s_3ac7e60bd238cf::t_8f694837bf1339 1-18
+.github/workflows/certora-sgho.yml
+  s_3ac7e60bd238cf::t_80f2e0cca4698d 46
+certora/sGho/specs/sGhoSteward.spec
+  s_3ac7e60bd238cf::t_80f2e0cca4698d 12
+  s_bfd4e43071a5a4::t_236c619702f3c3 50-53
+certora/sGho/specs/indexMonotone.spec
+  s_3ac7e60bd238cf::t_444b5b922c0a93 22-23
+certora/sGho/specs/compoundedInterest.spec
+  s_3ac7e60bd238cf::t_284be49a235085 6,20-21,23,25-28,36-45
+  s_3ac7e60bd238cf::t_444b5b922c0a93 22,24,29-35,67-68,71,105-106
+certora/sGho/conf/sGhoStewardFunding.conf
+  s_3ac7e60bd238cf::t_8f694837bf1339 1-38
+certora/sGho/harness/ATokenMock.sol
+  s_3ac7e60bd238cf::t_8f694837bf1339 1-18
+certora/sGho/conf/compoundedInterest.conf
+  s_3ac7e60bd238cf::t_444b5b922c0a93 21-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e9cb6cab0e9c91592229c014fa4bd50d498c2a36",
+  "prompts": {},
+  "sessions": {
+    "s_3ac7e60bd238cf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c589adf7-fc59-4f60-9d3b-2c140f0f28ff",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Alexandru Niculae <43644109+avniculae@users.noreply.github.com>"
+    },
+    "s_bfd4e43071a5a4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5ebc5f81-4c6a-4aca-91c2-5486ed59b4e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alexandru Niculae <43644109+avniculae@users.noreply.github.com>"
+    }
+  }
+}

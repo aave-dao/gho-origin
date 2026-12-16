@@ -1,0 +1,28 @@
+src/contracts/misc/sGhoSteward.sol
+  s_bfd4e43071a5a4::t_77c01229578475 273-275
+  s_bfd4e43071a5a4::t_c8075354523e72 255
+  s_bfd4e43071a5a4::t_3a3b7dc041919c 257
+tests/integration/sGhoSteward/TestSGhoStewardFunding.t.sol
+  s_bfd4e43071a5a4::t_3bc11f0bf13d10 36-37,40,56,59,73-91,179-180,203-204,256-258,406,421-430,485-488,490,492
+docs/sGhoSteward.md
+  s_bfd4e43071a5a4::t_fbf3148fdd8347 49
+src/contracts/misc/interfaces/IsGhoSteward.sol
+  s_bfd4e43071a5a4::t_eeb5776958ed58 92-95
+  s_bfd4e43071a5a4::t_4c92c6844b78b7 91
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "998483993f66c380a9e9efb53754e3e9ddf2a5a9",
+  "prompts": {},
+  "sessions": {
+    "s_bfd4e43071a5a4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5ebc5f81-4c6a-4aca-91c2-5486ed59b4e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alexandru Niculae <43644109+avniculae@users.noreply.github.com>"
+    }
+  }
+}

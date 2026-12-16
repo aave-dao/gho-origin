@@ -1,0 +1,23 @@
+src/contracts/misc/sGhoSteward.sol
+  s_3ac7e60bd238cf::t_9f2bd62040c7ef 77-81,83
+tests/misc/sGhoSteward.t.sol
+  s_3ac7e60bd238cf::t_9f2bd62040c7ef 11
+  s_3ac7e60bd238cf::t_57ba4c1c100b0e 82-84
+  s_3ac7e60bd238cf::t_673765325953ab 85-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "eedc44f30271e8d6673efb40916c2b8dd90d4ca5",
+  "prompts": {},
+  "sessions": {
+    "s_3ac7e60bd238cf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c589adf7-fc59-4f60-9d3b-2c140f0f28ff",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Alexandru Niculae <43644109+avniculae@users.noreply.github.com>"
+    }
+  }
+}

@@ -1,5 +1,6 @@
 // A compromised steward role is limited by delays and bounds.
 // A rate update starts at least MINIMUM_RATE_DELAY later, and the current rate does not change in the call.
+// A cancellation clears the pending rate update and leaves the current rate unchanged.
 // A supply cap update changes the cap by at most MAX_SUPPLY_CAP_PERCENT_CHANGE, up or down, once per MINIMUM_SUPPLY_CAP_DELAY.
 // Funding caps the requested amount, enforces MINIMUM_FUNDING_DELAY, and leaves the steward's own source balance unchanged.
 // sGho gains at least the requested GHO on every route and exactly that amount on fundSGho.
@@ -86,7 +87,7 @@ function roleFor(method f) returns bytes32 {
     return DEFAULT_ADMIN_ROLE();
 }
 
-/// Each steward entrypoint reverts for a sender without its role. The admin holds no manager role by default.
+/// Each steward entrypoint other than role management reverts for a sender without its role.
 rule onlyRoleHolderCalls(method f, env e, calldataarg args) filtered { f -> !f.isView && !isRoleManagement(f) } {
     bool authorized = hasRole(roleFor(f), e.msg.sender);
 
@@ -104,6 +105,16 @@ rule rateChangeIsDelayed(env e, uint16 rate, uint40 effectiveAt) {
     assert effectiveAt >= e.block.timestamp + MINIMUM_RATE_DELAY(), "the rate update starts before the minimum delay";
     assert sgho.storedPendingRateEffectiveAt() == effectiveAt && sgho.storedPendingTargetRate() == rate,"sGho did not schedule the requested update";
     assert sgho.targetRate(e) == rateBefore, "the steward changed the current rate at once";
+}
+
+/// A steward cancellation clears the pending rate update on sGho and leaves the current rate unchanged.
+rule cancelTargetRateClearsPending(env e) {
+    uint16 rateBefore = sgho.targetRate(e);
+
+    cancelTargetRate(e);
+
+    assert sgho.storedPendingRateEffectiveAt() == 0 && sgho.storedPendingTargetRate() == 0, "the pending rate update was not cleared";
+    assert sgho.targetRate(e) == rateBefore, "the cancellation changed the current rate";
 }
 
 /// A steward supply cap update changes the cap, up or down, by at most MAX_SUPPLY_CAP_PERCENT_CHANGE,
@@ -211,7 +222,7 @@ rule setMaxFundingAmountStoresValue(env e, uint256 newMax) {
     assert getMaxFundingAmount() == newMax;
 }
 
-/// A vault that is sGho or does not hold GHO, or an aToken that is not the GHO aToken of its Pool, reverts.
+/// A vault that is sGho or whose asset is not GHO, or an aToken that is not the GHO aToken of its Pool, reverts.
 rule invalidFundingSourceReverts(env e, address vault, address aToken, uint256 amount, bool fromVault) {
     if (fromVault) {
         require vault == sgho || assetOf(vault) != gho, "Vault is not a valid GHO source";

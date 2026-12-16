@@ -1,0 +1,25 @@
+certora/sGho/specs/indexMonotone.spec
+  s_bfd4e43071a5a4::t_d145a6544cbe24 15-16
+certora/sGho/specs/invariant.spec
+  s_bfd4e43071a5a4::t_d145a6544cbe24 37-38
+certora/sGho/specs/sGhoSteward.spec
+  s_bfd4e43071a5a4::t_d145a6544cbe24 217,222,252,254-256
+certora/sGho/specs/exitLimits.spec
+  s_bfd4e43071a5a4::t_d145a6544cbe24 3-4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "26238a30dafe6e7941e99525dc022b0c9e9958ae",
+  "prompts": {},
+  "sessions": {
+    "s_bfd4e43071a5a4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5ebc5f81-4c6a-4aca-91c2-5486ed59b4e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alexandru Niculae <43644109+avniculae@users.noreply.github.com>"
+    }
+  }
+}

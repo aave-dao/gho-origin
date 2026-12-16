@@ -4,7 +4,7 @@
 // A supply cap update changes the cap by at most MAX_SUPPLY_CAP_PERCENT_CHANGE, up or down, once per MINIMUM_SUPPLY_CAP_DELAY.
 // Funding caps the requested amount, enforces MINIMUM_FUNDING_DELAY, and leaves the steward's own source balance unchanged.
 // sGho gains at least the requested GHO on every route and exactly that amount on fundSGho.
-// Each entrypoint reverts for a sender without its role, and only the admin path moves maxFundingAmount.
+// Each entrypoint other than role management reverts for a sender without its role, and only the admin path moves maxFundingAmount.
 // A zero funding, an unchanged rate or cap, and an invalid funding source revert.
 
 using sGhoHarness as sgho;

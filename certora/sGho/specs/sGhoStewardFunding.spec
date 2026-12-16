@@ -57,6 +57,7 @@ rule aTokenFundingMovesExactAmounts(env e, uint256 amount) {
     mathint aTokenGho = gho.balanceOf(aToken);
     mathint collectorScaled = aToken.scaledBalanceOf(collector);
     mathint stewardScaled = aToken.scaledBalanceOf(currentContract);
+    mathint stewardGho = gho.balanceOf(currentContract);
 
     fundSGhoFromAToken(e, aToken, amount);
 
@@ -64,6 +65,7 @@ rule aTokenFundingMovesExactAmounts(env e, uint256 amount) {
     assert gho.balanceOf(aToken) == aTokenGho - amount, "the GHO did not come from the aToken";
     assert aToken.scaledBalanceOf(collector) == collectorScaled - scaledAmount, "the Collector did not send exactly the scaled aTokens the Pool burns";
     assert aToken.scaledBalanceOf(currentContract) == stewardScaled, "the steward's own aTokens moved";
+    assert gho.balanceOf(currentContract) == stewardGho, "the steward's own GHO moved";
     assert gho.balanceOf(collector) == collectorGho, "the Collector's GHO moved";
 }
 
@@ -86,6 +88,7 @@ rule vaultFundingMovesExactAmounts(env e, uint256 amount) {
     mathint supply = vault.totalSupply();
     mathint collectorShares = vault.balanceOf(collector);
     mathint stewardShares = vault.balanceOf(currentContract);
+    mathint stewardGho = gho.balanceOf(currentContract);
     // The vault adds balances unchecked, relying on their sum never exceeding the total supply.
     require collectorShares + stewardShares <= supply, "Two distinct share balances sum to at most the total supply";
     mathint shares = vault.previewWithdraw(amount);
@@ -97,5 +100,6 @@ rule vaultFundingMovesExactAmounts(env e, uint256 amount) {
     assert vault.balanceOf(collector) == collectorShares - shares, "the Collector did not send exactly the quoted shares";
     assert vault.totalSupply() == supply - shares, "the vault did not burn exactly the quoted shares";
     assert vault.balanceOf(currentContract) == stewardShares, "the steward's own shares moved";
+    assert gho.balanceOf(currentContract) == stewardGho, "the steward's own GHO moved";
     assert gho.balanceOf(collector) == collectorGho, "the Collector's GHO moved";
 }

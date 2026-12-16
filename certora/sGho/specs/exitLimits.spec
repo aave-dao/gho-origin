@@ -1,6 +1,7 @@
 // maxWithdraw is the lower of the owner's value (rounded down) and the vault's GHO.
 // maxRedeem is the lower of the owner's shares and the shares the vault's GHO covers. A zero price gives zero.
-// A funded caller can deposit up to maxDeposit and mint up to maxMint. A zero quote leaves nothing to enter.
+// A funded caller can deposit maxDeposit, or any smaller amount worth at least one share, and mint up to maxMint.
+// A zero quote leaves nothing to enter.
 // A paused vault quotes zero and reverts every deposit, mint, withdrawal and redemption.
 
 // Use the shared model for multiplication and division with rounding.

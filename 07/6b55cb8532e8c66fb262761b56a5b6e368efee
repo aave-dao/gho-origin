@@ -1,0 +1,28 @@
+certora/sGho/specs/indexMonotone.spec
+  s_bfd4e43071a5a4::t_1619674a87a9eb 23
+certora/sGho/conf/compoundedInterestFull.conf
+  s_bfd4e43071a5a4::t_9c2505018e8cbf 11
+certora/sGho/specs/shared/compoundedInterest_definitions.spec
+  s_bfd4e43071a5a4::t_64a2b9cd06fa18 1-9
+certora/sGho/specs/compoundedInterest.spec
+  s_bfd4e43071a5a4::t_64a2b9cd06fa18 1-7,9-21,44-52,55-69,72,83-96,115-121
+  s_bfd4e43071a5a4::t_b7420f8b6e6d27 8
+certora/sGho/specs/compoundedInterestFloor.spec
+  s_bfd4e43071a5a4::t_64a2b9cd06fa18 1-186
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "076b55cb8532e8c66fb262761b56a5b6e368efee",
+  "prompts": {},
+  "sessions": {
+    "s_bfd4e43071a5a4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5ebc5f81-4c6a-4aca-91c2-5486ed59b4e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alexandru Niculae <43644109+avniculae@users.noreply.github.com>"
+    }
+  }
+}

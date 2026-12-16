@@ -1,5 +1,5 @@
 // With the Aave Collector and funding sources that behave as specified, every funding moves exact amounts.
-// A funding from the GHO aToken, at any liquidity index, takes from the Collector exactly the scaled aTokens the Pool burns
+// A funding from the GHO aToken, at any liquidity index of at least RAY, takes from the Collector exactly the scaled aTokens the Pool burns
 // and sends exactly the amount of GHO to sGho.
 // A funding from a vault takes exactly the shares the vault quotes for the amount and sends exactly that GHO to sGho.
 // Tokens the steward already held stay on it, and the Collector's GHO does not move.
@@ -45,7 +45,7 @@ methods {
 
 definition RAY() returns mathint = 10 ^ 27;
 
-/// A funding from the GHO aToken, at any liquidity index, takes from the Collector exactly the scaled aTokens the Pool burns
+/// A funding from the GHO aToken, at any liquidity index of at least RAY, takes from the Collector exactly the scaled aTokens the Pool burns
 /// for `amount`, and sends exactly `amount` of GHO to sGho.
 rule aTokenFundingMovesExactAmounts(env e, uint256 amount) {
     mathint index = pool.liquidityIndex();

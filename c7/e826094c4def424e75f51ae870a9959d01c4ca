@@ -1,0 +1,21 @@
+src/contracts/misc/interfaces/IsGhoSteward.sol
+  s_bfd4e43071a5a4::t_a5c21d4c2b19a3 135
+src/contracts/sgho/interfaces/IsGho.sol
+  s_bfd4e43071a5a4::t_7c242a6fa933cc 145,164,194-195
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c7e826094c4def424e75f51ae870a9959d01c4ca",
+  "prompts": {},
+  "sessions": {
+    "s_bfd4e43071a5a4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5ebc5f81-4c6a-4aca-91c2-5486ed59b4e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alexandru Niculae <43644109+avniculae@users.noreply.github.com>"
+    }
+  }
+}

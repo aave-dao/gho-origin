@@ -129,11 +129,10 @@ interface IsGhoSteward {
   /**
    * @notice Updates `supplyCap` on `sGHO`.
    * @dev Only callable by `SUPPLY_CAP_MANAGER_ROLE`.
-   * @dev Supply cap is in whole assets (not scaled by decimals).
    * @dev Reverts with `SupplyCapUnchanged` if the supply cap is already set to the given value.
    * @dev Reverts with `DebounceNotRespected` if called within `MINIMUM_SUPPLY_CAP_DELAY` of the last supply cap update.
    * @dev Reverts with `UpdateNotInRange` if the change exceeds `MAX_SUPPLY_CAP_PERCENT_CHANGE` of the current supply cap.
-   * @param supplyCap_ New `supplyCap` to set.
+   * @param supplyCap_ New `supplyCap` to set, in whole assets (not scaled by decimals).
    */
   function setSupplyCap(uint256 supplyCap_) external;
 

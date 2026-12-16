@@ -142,8 +142,7 @@ interface IsGho {
   /**
    * @notice Sets the supply cap for the vault.
    * @dev Only callable by `YIELD_MANAGER_ROLE`.
-   * @dev Supply cap is in whole assets (not scaled by decimals).
-   * @param newSupplyCap The new supply cap.
+   * @param newSupplyCap The new supply cap, in whole assets (not scaled by decimals).
    */
   function setSupplyCap(uint256 newSupplyCap) external;
 
@@ -162,8 +161,7 @@ interface IsGho {
 
   /**
    * @notice Returns the total supply cap of the vault.
-   * @dev Supply cap is in whole assets (not scaled by decimals).
-   * @return The total supply cap.
+   * @return The total supply cap, in whole assets (not scaled by decimals).
    */
   function supplyCap() external view returns (uint256);
 
@@ -193,8 +191,8 @@ interface IsGho {
 
   /**
    * @notice Returns the maximum safe rate for the vault.
-   * @dev Maximum annual rate in basis points, compounded every second.
-   * @return The maximum safe rate.
+   * @dev Maximum annual rate, compounded every second.
+   * @return The maximum safe rate, in basis points.
    */
   function MAX_SAFE_RATE() external view returns (uint16);
 

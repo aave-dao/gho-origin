@@ -1,5 +1,6 @@
 // With the Aave Collector and funding sources that behave as specified, every funding moves exact amounts.
-// A funding from the GHO aToken takes exactly the amount in aTokens from the Collector and sends exactly that GHO to sGho.
+// A funding from the GHO aToken, at any liquidity index, takes from the Collector exactly the scaled aTokens the Pool burns
+// and sends exactly the amount of GHO to sGho.
 // A funding from a vault takes exactly the shares the vault quotes for the amount and sends exactly that GHO to sGho.
 // Tokens the steward already held stay on it, and the Collector's GHO does not move.
 // sGhoSteward.spec covers fundSGho and sources that misbehave.
@@ -16,7 +17,8 @@ using ERC4626Mock as vault;
 
 methods {
     function gho.balanceOf(address) external returns (uint256) envfree;
-    function aToken.balanceOf(address) external returns (uint256) envfree;
+    function aToken.scaledBalanceOf(address) external returns (uint256) envfree;
+    function pool.liquidityIndex() external returns (uint256) envfree;
     function vault.balanceOf(address) external returns (uint256) envfree;
     function vault.totalSupply() external returns (uint256) envfree;
     function vault.previewWithdraw(uint256) external returns (uint256) envfree;
@@ -27,7 +29,8 @@ methods {
     function _.POOL() external => DISPATCHER(true);
     function _.getReserveAToken(address) external => DISPATCHER(true);
     function _.withdraw(address, uint256, address) external => DISPATCHER(true);
-    function _.burn(address, address, uint256) external => DISPATCHER(true);
+    function _.burn(address, address, uint256, uint256) external => DISPATCHER(true);
+    function _.getReserveNormalizedIncome(address) external => DISPATCHER(true);
     function _.asset() external => DISPATCHER(true);
     function _.previewWithdraw(uint256) external => DISPATCHER(true);
     function _.withdraw(uint256, address, address) external => DISPATCHER(true);
@@ -40,21 +43,39 @@ methods {
     function Math.mulDiv(uint256 x, uint256 y, uint256 d) internal returns (uint256) => mulDivSummary(x, y, d);
 }
 
-/// A funding from the GHO aToken takes exactly `amount` of aTokens from the Collector and sends exactly `amount` of GHO to sGho.
+definition RAY() returns mathint = 10 ^ 27;
+
+/// A funding from the GHO aToken, at any liquidity index, takes from the Collector exactly the scaled aTokens the Pool burns
+/// for `amount`, and sends exactly `amount` of GHO to sGho.
 rule aTokenFundingMovesExactAmounts(env e, uint256 amount) {
+    mathint index = pool.liquidityIndex();
+    require index >= RAY(), "The liquidity index starts at RAY and only grows";
+    // The Pool burns amount / index in scaled aTokens, rounded up.
+    mathint scaledAmount = (amount * RAY() + index - 1) / index;
     mathint sGhoGho = gho.balanceOf(sgho);
     mathint collectorGho = gho.balanceOf(collector);
     mathint aTokenGho = gho.balanceOf(aToken);
-    mathint collectorATokens = aToken.balanceOf(collector);
-    mathint stewardATokens = aToken.balanceOf(currentContract);
+    mathint collectorScaled = aToken.scaledBalanceOf(collector);
+    mathint stewardScaled = aToken.scaledBalanceOf(currentContract);
 
     fundSGhoFromAToken(e, aToken, amount);
 
     assert gho.balanceOf(sgho) == sGhoGho + amount, "sGho did not receive exactly the amount";
     assert gho.balanceOf(aToken) == aTokenGho - amount, "the GHO did not come from the aToken";
-    assert aToken.balanceOf(collector) == collectorATokens - amount, "the Collector did not send exactly the amount";
-    assert aToken.balanceOf(currentContract) == stewardATokens, "the steward's own aTokens moved";
+    assert aToken.scaledBalanceOf(collector) == collectorScaled - scaledAmount, "the Collector did not send exactly the scaled aTokens the Pool burns";
+    assert aToken.scaledBalanceOf(currentContract) == stewardScaled, "the steward's own aTokens moved";
     assert gho.balanceOf(collector) == collectorGho, "the Collector's GHO moved";
+}
+
+/// A funding from the GHO aToken can succeed at a liquidity index above RAY with an amount the index does not divide.
+rule aTokenFundingSucceedsWithRounding(env e, uint256 amount) {
+    mathint index = pool.liquidityIndex();
+    require index > RAY(), "The liquidity index has grown";
+    require (amount * RAY()) % index != 0, "The scaled amount is rounded";
+
+    fundSGhoFromAToken(e, aToken, amount);
+
+    satisfy true;
 }
 
 /// A funding from a vault takes exactly the shares quoted for `amount` from the Collector and sends exactly `amount` of GHO to sGho.

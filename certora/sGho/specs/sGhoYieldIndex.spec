@@ -3,7 +3,7 @@
 // when no earlier scheduled change is still waiting.
 // No call except initialize drops an effective update: the rate in force changes only when setTargetRate takes effect
 // in the same block.
-// Once a scheduled update is due, the views report its rate from its effective time.
+// Once a scheduled update is due, the views that do not revert report its rate from its effective time.
 // cancelPendingTargetRate reverts only without the role, without an update still pending, or with ETH attached.
 // Scheduling the same rate and effective time at two different times gives the same index at any later time,
 // unless an older scheduled change becomes due between the two calls.
@@ -114,7 +114,7 @@ filtered {
 }
 
 /// Once a scheduled update is due, the views report its rate as the rate in force, starting at its effective time,
-/// from the index accrued at the old rate up to that time.
+/// from the index accrued at the old rate up to that time. A view that reverts, because accrual reverts, is not checked.
 rule dueUpdateTakesEffect(env e) {
     uint40 effectiveAt = storedPendingRateEffectiveAt();
     require effectiveAt != 0 && e.block.timestamp >= effectiveAt, "A scheduled update is due";

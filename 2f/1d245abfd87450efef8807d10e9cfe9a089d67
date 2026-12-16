@@ -1,0 +1,28 @@
+src/contracts/sgho/sGho.sol
+  s_3ac7e60bd238cf::t_55a65baa324114 216
+snapshots/sGho.Operations.json
+  s_3ac7e60bd238cf::t_7b60ba49c83c46 2-7
+tests/unit/TestSGhoYield.t.sol
+  s_3ac7e60bd238cf::t_21bab61a02184d 816-818,821,832-834,837,840
+docs/sgho.md
+  s_3ac7e60bd238cf::t_7b60ba49c83c46 15
+tests/unit/TestSGhoERC4626.t.sol
+  s_3ac7e60bd238cf::t_21bab61a02184d 533
+  s_3ac7e60bd238cf::t_63ed15f3047ecf 555-623
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2f1d245abfd87450efef8807d10e9cfe9a089d67",
+  "prompts": {},
+  "sessions": {
+    "s_3ac7e60bd238cf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c589adf7-fc59-4f60-9d3b-2c140f0f28ff",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Alexandru Niculae <43644109+avniculae@users.noreply.github.com>"
+    }
+  }
+}

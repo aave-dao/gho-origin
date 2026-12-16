@@ -1,0 +1,24 @@
+tests/integration/sGhoSteward/TestSGhoStewardFunding.t.sol
+  s_3ac7e60bd238cf::t_bc1cab496627a8 6,459,462-466,469-474
+  s_3ac7e60bd238cf::t_e1a27a7e5f52dc 467-468
+tests/helpers/AaveV3StataEnvironment.sol
+  s_3ac7e60bd238cf::t_bc1cab496627a8 76-83,85-86
+tests/integration/GhoRouter/TestGhoRouterStata.t.sol
+  s_3ac7e60bd238cf::t_bc1cab496627a8 28,220-225,470-475
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0c08c8ba8b0376814c607a34deb2ae568a64e4eb",
+  "prompts": {},
+  "sessions": {
+    "s_3ac7e60bd238cf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c589adf7-fc59-4f60-9d3b-2c140f0f28ff",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Alexandru Niculae <43644109+avniculae@users.noreply.github.com>"
+    }
+  }
+}

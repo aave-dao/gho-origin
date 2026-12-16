@@ -1,0 +1,20 @@
+certora/sGho/specs/exactAmounts.spec
+  s_bfd4e43071a5a4::t_737dbd85302ef6 130,132,156,158
+  s_bfd4e43071a5a4::t_b92e0e504075e8 142-143,168-169
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "658b7b0966fc18119ead81257c9d88a0f5342c80",
+  "prompts": {},
+  "sessions": {
+    "s_bfd4e43071a5a4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5ebc5f81-4c6a-4aca-91c2-5486ed59b4e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alexandru Niculae <43644109+avniculae@users.noreply.github.com>"
+    }
+  }
+}

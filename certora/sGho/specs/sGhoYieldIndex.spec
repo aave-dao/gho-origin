@@ -2,7 +2,8 @@
 // Cancelling a new rate before it starts preserves both the later price and whether it can be read.
 // No call drops an effective update: the rate in force changes only when setTargetRate takes effect in the same block.
 // cancelPendingTargetRate reverts only without the role, without an update still pending, or with ETH attached.
-// Scheduling the same rate and effective time at two different times gives the same index at any later time.
+// Scheduling the same rate and effective time at two different times gives the same index at any later time,
+// unless an older scheduled change becomes due between the two calls.
 
 methods {
 

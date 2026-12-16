@@ -37,14 +37,14 @@ interface IsGho {
 
   /**
    * @notice Emitted when a scheduled target rate update is cancelled or replaced.
-   * @param rate The cancelled target rate.
+   * @param rate The cancelled target rate, in basis points.
    * @param effectiveAt The timestamp at which the cancelled rate would have taken effect.
    */
   event PendingTargetRateCancelled(uint256 rate, uint256 effectiveAt);
 
   /**
    * @notice Emitted when the supply cap is updated.
-   * @param newSupplyCap The new supply cap.
+   * @param newSupplyCap The new supply cap, in whole assets (not scaled by decimals).
    */
   event SupplyCapUpdated(uint256 newSupplyCap);
 
@@ -96,7 +96,7 @@ interface IsGho {
   /**
    * @notice Deposits GHO into the vault using permit and mints sGHO shares to the receiver.
    * @dev A failed permit call is ignored.
-   * @param assets The amount of GHO to deposit.
+   * @param assets The amount of GHO to deposit, expressed in asset units.
    * @param receiver The address that will receive the sGHO shares.
    * @param deadline The timestamp until which the signature is valid.
    * @param sig The signature of the caller.

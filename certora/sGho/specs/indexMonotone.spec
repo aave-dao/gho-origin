@@ -12,7 +12,8 @@ methods {
 }
 
 // The result fits in uint120: compoundedInterest.spec : growthFitsUint120 below 2^4 elapsed, loopIterationStaysBounded
-// above, with Part 1 of tests/misc/z3/sgho_compound_per_second.py for the e^21 bound.
+// above, with Part 1 of tests/misc/z3/sgho_compound_per_second.py for the e^21 bound. The induction over more
+// iterations is not verified.
 persistent ghost growth(uint256, uint40, uint256) returns uint120 {
     // At least RAY: compoundedInterestFloor.spec : growthAtLeastRay rules, for every elapsed below 2^40.
     axiom forall uint256 r. forall uint40 s. forall uint256 t. growth(r, s, t) >= 10 ^ 27;

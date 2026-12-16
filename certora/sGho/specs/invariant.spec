@@ -34,7 +34,8 @@ methods {
 }
 
 // Give identical starting indices, rates and timestamps the same modeled accrual result.
-// accrualNeverLowersIndex in accrualScaling.spec proves both axioms against the real accrual code.
+// accrualNeverLowersIndex in accrualScaling.spec proves both axioms against the real accrual code, given a growth
+// factor of at least RAY (compoundedInterestFloor.spec).
 persistent ghost accrueG(uint120, uint16, uint40, uint256) returns uint120 {
     // Model nondecreasing accrual because the rounded growth factor is at least RAY.
     axiom forall uint120 i. forall uint16 r. forall uint40 f. forall uint256 t. accrueG(i, r, f, t) >= i;

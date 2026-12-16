@@ -214,12 +214,12 @@ rule unchangedSupplyCapReverts(env e) {
     assert lastReverted, "the steward set the current supply cap again";
 }
 
-// Calling setMaxFundingAmount stores the new value.
+/// Calling setMaxFundingAmount stores the new value.
 rule setMaxFundingAmountStoresValue(env e, uint256 newMax) {
     
     setMaxFundingAmount(e, newMax);
     
-    assert getMaxFundingAmount() == newMax;
+    assert getMaxFundingAmount() == newMax, "setMaxFundingAmount did not store the new value";
 }
 
 /// A vault that is sGho or whose asset is not GHO, or an aToken that is not the GHO aToken of its Pool, reverts.
@@ -249,8 +249,9 @@ rule entrypointMovesOnlyItsParameter(method f, env e, calldataarg args)
 
     f(e, args);
 
-    assert sgho.supplyCap() != capBefore => f.selector == sig:setSupplyCap(uint256).selector;
+    assert sgho.supplyCap() != capBefore => f.selector == sig:setSupplyCap(uint256).selector, "a call other than setSupplyCap changed the supply cap";
     assert (sgho.storedPendingRateEffectiveAt() != pendingAtBefore || sgho.storedPendingTargetRate() != pendingRateBefore)
-        => (f.selector == sig:setTargetRate(uint16,uint40).selector || f.selector == sig:cancelTargetRate().selector);
-    assert sgho.targetRate(e) == rateBefore;
+        => (f.selector == sig:setTargetRate(uint16,uint40).selector || f.selector == sig:cancelTargetRate().selector),
+        "a call other than setTargetRate or cancelTargetRate changed the pending schedule";
+    assert sgho.targetRate(e) == rateBefore, "a call changed the current rate";
 }

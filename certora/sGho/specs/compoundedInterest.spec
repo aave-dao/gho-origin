@@ -11,10 +11,12 @@
 // - A later end never gives a smaller result.
 // - The loop returns exactly what modelGrowth, a CVL copy of the loop, returns.
 //
-// Part 2 checks one iteration of that copy, for any elapsed, so the facts above carry over to more iterations:
+// Part 2 checks one iteration of that copy, for any elapsed:
 // - One iteration keeps two runs ordered by elapsed.
 // - One iteration keeps both products below 2^256 and the result below uint120. This is Part 2 of
 //   tests/misc/z3/sgho_compound_per_second.py, which also proves the growth cap this rule assumes.
+// These are inductive steps only. The induction over more iterations, and its link to the contract above
+// 2^ELAPSED_BITS, is not verified.
 //
 // compoundedInterestFloor.spec checks that the result is never below RAY, for every elapsed below 2^40.
 

@@ -41,11 +41,11 @@ rule scaledIndexMatchesGrowth(uint120 index, uint16 rateBps, uint40 start, uint2
     assert !lastReverted => actual * RAY() <= product && product < (actual + 1) * RAY(), "the checkpoint must be multiplied by growth and rounded down";
 }
 
-/// With a growth factor of at least RAY (compoundedInterest.spec : growthAtLeastRayBelow512 and growthAtLeastRayBand9 to growthAtLeastRayBand39,
+/// With a growth factor of at least RAY (compoundedInterestFloor.spec : growthAtLeastRayBelow512 and growthAtLeastRayBand9 to growthAtLeastRayBand39,
 /// every elapsed below 2^40), accrual never lowers the index and keeps a zero index at zero. invariant.spec assumes both as axioms.
 rule accrualNeverLowersIndex(uint120 index, uint16 rateBps, uint40 start, uint256 end) {
     uint256 annualRate = assert_uint256(rateBps * RAY() / 10000);
-    require growth(annualRate, start, end) >= RAY(), "Growth factor is at least RAY, proven in compoundedInterest.spec";
+    require growth(annualRate, start, end) >= RAY(), "Growth factor is at least RAY, proven in compoundedInterestFloor.spec";
 
     uint120 actual = accrueYieldIndex(index, rateBps, start, end);
 

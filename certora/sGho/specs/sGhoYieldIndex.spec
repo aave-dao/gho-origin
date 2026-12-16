@@ -1,5 +1,6 @@
 // User actions leave a later share price unchanged when both price reads succeed.
-// Cancelling a new rate before it starts preserves both the later price and whether it can be read.
+// Cancelling a new rate before it starts preserves both the later price and whether it can be read,
+// when no earlier scheduled change is still waiting.
 // No call drops an effective update: the rate in force changes only when setTargetRate takes effect in the same block.
 // cancelPendingTargetRate reverts only without the role, without an update still pending, or with ETH attached.
 // Scheduling the same rate and effective time at two different times gives the same index at any later time,

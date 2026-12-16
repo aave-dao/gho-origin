@@ -114,20 +114,22 @@ filtered {
 }
 
 /// Once a scheduled update is due, the views report its rate as the rate in force, starting at its effective time,
-/// from the index accrued at the old rate up to that time. A view that reverts, because accrual reverts, is not checked.
+/// from the index accrued at the old rate up to that time. Each view is checked whenever it does not revert.
 rule dueUpdateTakesEffect(env e) {
     uint40 effectiveAt = storedPendingRateEffectiveAt();
     require effectiveAt != 0 && e.block.timestamp >= effectiveAt, "A scheduled update is due";
     uint120 accruedToEffectiveAt = accrueG(storedYieldIndex(), storedTargetRate(), storedLastUpdate(), effectiveAt);
 
     uint16 rate = targetRate@withrevert(e);
-    bool reverted = lastReverted;
-    uint256 start = lastUpdate(e);
-    uint256 index = yieldIndex(e);
+    bool rateReverted = lastReverted;
+    uint256 start = lastUpdate@withrevert(e);
+    bool startReverted = lastReverted;
+    uint256 index = yieldIndex@withrevert(e);
+    bool indexReverted = lastReverted;
 
-    assert !reverted => rate == storedPendingTargetRate(), "a due update did not become the rate in force";
-    assert !reverted => start == effectiveAt, "a due update did not start at its effective time";
-    assert !reverted => index == accruedToEffectiveAt, "a due update did not start from the index accrued at the old rate";
+    assert !rateReverted => rate == storedPendingTargetRate(), "a due update did not become the rate in force";
+    assert !startReverted => start == effectiveAt, "a due update did not start at its effective time";
+    assert !indexReverted => index == accruedToEffectiveAt, "a due update did not start from the index accrued at the old rate";
 }
 
 /// cancelPendingTargetRate reverts only without the role, without an update still pending, or with ETH attached.

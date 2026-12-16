@@ -127,8 +127,9 @@ rule withdrawBurnsExactShares(env e, uint256 assets, address receiver, address o
     // The owner's balance is part of total supply, so burning those shares cannot underflow it.
     require ownerShares <= supply, "Owner's balance is part of total supply";
     mathint receiverGho = gho.balanceOf(receiver);
+    mathint vaultGho = gho.balanceOf(currentContract);
     // Two distinct GHO balances sum to at most the total supply, so a transfer between them cannot overflow.
-    require receiver != currentContract => receiverGho + gho.balanceOf(currentContract) <= max_uint256, "Two distinct GHO balances fit in uint256";
+    require receiver != currentContract => receiverGho + vaultGho <= max_uint256, "Two distinct GHO balances fit in uint256";
 
     mathint shares = withdraw(e, assets, receiver, owner);
 
@@ -138,6 +139,8 @@ rule withdrawBurnsExactShares(env e, uint256 assets, address receiver, address o
     assert balanceOf(owner) == ownerShares - shares && totalSupply() == supply - shares, "the owner's shares are burned";
     // Check that the receiver gets exactly the requested GHO.
     assert gho.balanceOf(receiver) == receiverGho + (receiver == currentContract ? 0 : assets), "the receiver gets the requested GHO";
+    // Check that the vault sends exactly the requested GHO.
+    assert gho.balanceOf(currentContract) == vaultGho - (receiver == currentContract ? 0 : assets), "the vault sends the requested GHO";
 }
 
 /// A redemption burns the requested shares from the owner and pays the receiver their value rounded down.
@@ -150,8 +153,9 @@ rule redeemBurnsExactShares(env e, uint256 shares, address receiver, address own
     // The owner's balance is part of total supply, so burning those shares cannot underflow it.
     require ownerShares <= supply, "Owner's balance is part of total supply";
     mathint receiverGho = gho.balanceOf(receiver);
+    mathint vaultGho = gho.balanceOf(currentContract);
     // Two distinct GHO balances sum to at most the total supply, so a transfer between them cannot overflow.
-    require receiver != currentContract => receiverGho + gho.balanceOf(currentContract) <= max_uint256, "Two distinct GHO balances fit in uint256";
+    require receiver != currentContract => receiverGho + vaultGho <= max_uint256, "Two distinct GHO balances fit in uint256";
 
     mathint assets = redeem(e, shares, receiver, owner);
 
@@ -161,4 +165,6 @@ rule redeemBurnsExactShares(env e, uint256 shares, address receiver, address own
     assert balanceOf(owner) == ownerShares - shares && totalSupply() == supply - shares, "the owner's shares are burned";
     // Check that the receiver gets exactly the paid GHO.
     assert gho.balanceOf(receiver) == receiverGho + (receiver == currentContract ? 0 : assets), "the receiver gets the paid GHO";
+    // Check that the vault sends exactly the paid GHO.
+    assert gho.balanceOf(currentContract) == vaultGho - (receiver == currentContract ? 0 : assets), "the vault sends the paid GHO";
 }

@@ -1,7 +1,9 @@
 // User actions leave a later share price unchanged when both price reads succeed.
 // Cancelling a new rate before it starts preserves both the later price and whether it can be read,
 // when no earlier scheduled change is still waiting.
-// No call drops an effective update: the rate in force changes only when setTargetRate takes effect in the same block.
+// No call except initialize drops an effective update: the rate in force changes only when setTargetRate takes effect
+// in the same block.
+// Once a scheduled update is due, the views report its rate from its effective time.
 // cancelPendingTargetRate reverts only without the role, without an update still pending, or with ETH attached.
 // Scheduling the same rate and effective time at two different times gives the same index at any later time,
 // unless an older scheduled change becomes due between the two calls.
@@ -10,6 +12,10 @@ methods {
 
     // Read the stored time at which the pending rate takes effect.
     function storedPendingRateEffectiveAt() external returns (uint40) envfree;
+    function storedPendingTargetRate() external returns (uint16) envfree;
+    function storedYieldIndex() external returns (uint120) envfree;
+    function storedTargetRate() external returns (uint16) envfree;
+    function storedLastUpdate() external returns (uint40) envfree;
     function hasRole(bytes32, address) external returns (bool) envfree;
     function RATE_CANCELLER_ROLE() external returns (bytes32) envfree;
 
@@ -77,7 +83,7 @@ rule cancellingEqualsNeverScheduling(env schedule, env cancel, env reader, uint1
     assert !untouchedReverted => cancelled == untouched, "cancellation changed the live index";
 }
 
-/// No call drops an effective update. The rate in force, the time it started and the index at that time
+/// No call except initialize drops an effective update. The rate in force, the time it started and the index at that time
 /// change only when setTargetRate takes effect in the same block.
 rule noCallDropsEffectiveUpdate(method f, env e, calldataarg args, uint16 newRate, uint40 effectiveAt)
 filtered {
@@ -105,6 +111,23 @@ filtered {
     assert !immediateRateChange => (targetRate(e) == rateBefore && lastUpdate(e) == startBefore && yieldIndex(e) == indexBefore),"a call changed the rate in force, its start time or its starting index";
     assert immediateRateChange => (targetRate(e) == newRate && lastUpdate(e) == e.block.timestamp), "an immediate rate change did not take effect in this block";
     assert immediateRateChange => (!indexNowReverted && yieldIndex(e) == indexNow), "an immediate rate change did not start from the index accrued up to now";
+}
+
+/// Once a scheduled update is due, the views report its rate as the rate in force, starting at its effective time,
+/// from the index accrued at the old rate up to that time.
+rule dueUpdateTakesEffect(env e) {
+    uint40 effectiveAt = storedPendingRateEffectiveAt();
+    require effectiveAt != 0 && e.block.timestamp >= effectiveAt, "A scheduled update is due";
+    uint120 accruedToEffectiveAt = accrueG(storedYieldIndex(), storedTargetRate(), storedLastUpdate(), effectiveAt);
+
+    uint16 rate = targetRate@withrevert(e);
+    bool reverted = lastReverted;
+    uint256 start = lastUpdate(e);
+    uint256 index = yieldIndex(e);
+
+    assert !reverted => rate == storedPendingTargetRate(), "a due update did not become the rate in force";
+    assert !reverted => start == effectiveAt, "a due update did not start at its effective time";
+    assert !reverted => index == accruedToEffectiveAt, "a due update did not start from the index accrued at the old rate";
 }
 
 /// cancelPendingTargetRate reverts only without the role, without an update still pending, or with ETH attached.

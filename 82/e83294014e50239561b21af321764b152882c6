@@ -1,0 +1,27 @@
+tests/fork/sGhoInstanceStoragePatch.fork.t.sol
+  s_bfd4e43071a5a4::t_d8ee4299d3392e 258,274-277,280-284
+  s_bfd4e43071a5a4::t_9f1869fed380d6 217,219-220,222-224,227-228
+  s_bfd4e43071a5a4::t_b667888b688c42 9,62,68-71,82-83,86,99,193-196,200-206,208-214,229-257,259-273,279,285-286,375-408
+  s_bfd4e43071a5a4::t_d0f7f1bdb53011 215-216,218,221,225-226
+tests/misc/StkGhoMigratorForkTest.t.sol
+  s_bfd4e43071a5a4::t_d8ee4299d3392e 10,28-29
+  s_bfd4e43071a5a4::t_452b98fa92107b 67-70
+src/contracts/sgho/instances/sGhoInstanceStoragePatch.sol
+  s_bfd4e43071a5a4::t_82d607ad92a09d 4,6,17,23-24,33,35-36,41-43,45-52,61-62,64,67-72,79-80,84-86
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "82e83294014e50239561b21af321764b152882c6",
+  "prompts": {},
+  "sessions": {
+    "s_bfd4e43071a5a4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5ebc5f81-4c6a-4aca-91c2-5486ed59b4e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alexandru Niculae <43644109+avniculae@users.noreply.github.com>"
+    }
+  }
+}

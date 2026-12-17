@@ -14,7 +14,7 @@ interface IsGhoSteward {
   /**
    * @notice Emitted when a `targetRate` update is scheduled.
    * @param caller Message sender, who initiated the update
-   * @param targetRate Target rate scheduled in `sGHO`
+   * @param targetRate Target rate scheduled in `sGHO`, in basis points
    * @param effectiveAt Timestamp at which the target rate takes effect on `sGHO`
    */
   event TargetRateScheduled(address indexed caller, uint16 targetRate, uint40 effectiveAt);
@@ -28,7 +28,7 @@ interface IsGhoSteward {
   /**
    * @notice Emitted when the `supplyCap` is updated.
    * @param caller Message sender, who initiated the update
-   * @param supplyCap Supply Cap set in `sGHO` after update
+   * @param supplyCap Supply Cap set in `sGHO` after update, in whole assets (not scaled by decimals)
    */
   event SupplyCapUpdated(address indexed caller, uint256 supplyCap);
 
@@ -36,14 +36,14 @@ interface IsGhoSteward {
    * @notice Emitted when `sGHO` is funded with GHO from the collector.
    * @param caller Message sender, who initiated the funding
    * @param source Token taken from the collector: GHO, a GHO aToken or a GHO ERC4626 vault share
-   * @param ghoAmount Amount of GHO sent to `sGHO`
+   * @param ghoAmount Amount of GHO sent to `sGHO`, expressed in asset units
    */
   event SGhoFunded(address indexed caller, address indexed source, uint256 ghoAmount);
 
   /**
    * @notice Emitted when the maximum funding amount is updated.
    * @param caller Message sender, who initiated the update
-   * @param maxFundingAmount New maximum amount of GHO per funding
+   * @param maxFundingAmount New maximum amount of GHO per funding, expressed in asset units
    */
   event MaxFundingAmountUpdated(address indexed caller, uint256 maxFundingAmount);
 
@@ -74,7 +74,7 @@ interface IsGhoSteward {
 
   /**
    * @notice Thrown when the funding amount exceeds the maximum funding amount.
-   * @param maxFundingAmount The maximum amount of GHO per funding
+   * @param maxFundingAmount The maximum amount of GHO per funding, expressed in asset units
    */
   error FundingAmountExceeded(uint256 maxFundingAmount);
 
@@ -129,11 +129,10 @@ interface IsGhoSteward {
   /**
    * @notice Updates `supplyCap` on `sGHO`.
    * @dev Only callable by `SUPPLY_CAP_MANAGER_ROLE`.
-   * @dev Supply cap is in whole assets (not scaled by decimals).
    * @dev Reverts with `SupplyCapUnchanged` if the supply cap is already set to the given value.
    * @dev Reverts with `DebounceNotRespected` if called within `MINIMUM_SUPPLY_CAP_DELAY` of the last supply cap update.
    * @dev Reverts with `UpdateNotInRange` if the change exceeds `MAX_SUPPLY_CAP_PERCENT_CHANGE` of the current supply cap.
-   * @param supplyCap_ New `supplyCap` to set.
+   * @param supplyCap_ New `supplyCap` to set, in whole assets (not scaled by decimals).
    */
   function setSupplyCap(uint256 supplyCap_) external;
 
@@ -143,7 +142,7 @@ interface IsGhoSteward {
    * @dev This contract needs `FUNDS_ADMIN_ROLE` on the collector.
    * @dev Reverts with `DebounceNotRespected` if called within `MINIMUM_FUNDING_DELAY` of the last funding.
    * @dev Reverts with `FundingAmountExceeded` if `ghoAmount` exceeds the maximum funding amount.
-   * @param ghoAmount Amount of GHO to send
+   * @param ghoAmount Amount of GHO to send, expressed in asset units
    */
   function fundSGho(uint256 ghoAmount) external;
 
@@ -153,7 +152,7 @@ interface IsGhoSteward {
    * @dev Reverts with `InvalidFundingSource` if `aToken` is not the GHO aToken of its own `POOL`.
    * @dev Any unused `aToken` is returned to the collector.
    * @param aToken GHO aToken held by the collector
-   * @param ghoAmount Amount of GHO to send
+   * @param ghoAmount Amount of GHO to send, expressed in asset units
    */
   function fundSGhoFromAToken(address aToken, uint256 ghoAmount) external;
 
@@ -163,7 +162,7 @@ interface IsGhoSteward {
    * @dev Reverts with `InvalidFundingSource` if `vault` does not have GHO as its `asset`, or is `sGHO`.
    * @dev Any unused shares are returned to the collector.
    * @param vault ERC4626 vault with GHO as its `asset`, such as a static aToken or a tokenization spoke
-   * @param ghoAmount Amount of GHO to send
+   * @param ghoAmount Amount of GHO to send, expressed in asset units
    */
   function fundSGhoFromVault(address vault, uint256 ghoAmount) external;
 
@@ -171,12 +170,12 @@ interface IsGhoSteward {
    * @notice Updates the maximum amount of GHO per funding.
    * @dev Only callable by `DEFAULT_ADMIN_ROLE`.
    * @dev Reverts with `MaxFundingAmountUnchanged` if the value is already set.
-   * @param maxFundingAmount New maximum amount of GHO per funding
+   * @param maxFundingAmount New maximum amount of GHO per funding, expressed in asset units
    */
   function setMaxFundingAmount(uint256 maxFundingAmount) external;
 
   /**
-   * @notice Returns the maximum amount of GHO per funding.
+   * @notice Returns the maximum amount of GHO per funding, expressed in asset units.
    */
   function getMaxFundingAmount() external view returns (uint256);
 

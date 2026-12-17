@@ -54,7 +54,7 @@ contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
   /// @inheritdoc IsGhoSteward
   ICollector public immutable COLLECTOR;
 
-  /// @dev Maximum amount of GHO a single funding can send
+  /// @dev Maximum amount of GHO a single funding can send, expressed in asset units
   uint256 internal _maxFundingAmount;
 
   /// @dev Timestamp of the last funding
@@ -69,7 +69,7 @@ contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
    * @param owner Address granted `DEFAULT_ADMIN_ROLE`
    * @param sGho Address of the sGho contract
    * @param collector Address of the collector funding sGho
-   * @param maxFundingAmount Maximum amount of GHO a single funding can send
+   * @param maxFundingAmount Maximum amount of GHO a single funding can send, expressed in asset units
    */
   constructor(address owner, address sGho, address collector, uint256 maxFundingAmount) {
     if (owner == address(0) || sGho == address(0) || collector == address(0)) {
@@ -231,8 +231,8 @@ contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
   /**
    * @dev Validates the funding against `MINIMUM_FUNDING_DELAY` and the maximum funding amount.
    * @dev Records the funding timestamp.
-   * @param ghoAmount Amount of GHO to fund
-   * @return The GHO held by sGho before the funding
+   * @param ghoAmount Amount of GHO to fund, expressed in asset units
+   * @return The GHO held by sGho before the funding, expressed in asset units
    */
   function _validateFunding(uint256 ghoAmount) internal returns (uint256) {
     if (block.timestamp - _lastFundingTimestamp < MINIMUM_FUNDING_DELAY) {
@@ -256,8 +256,8 @@ contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
    * @dev Returns any unused `source` to the collector.
    * @param source Token the collector sent
    * @param sourceBalanceBefore The `source` held by this contract before the funding
-   * @param ghoAmount Amount of GHO funded
-   * @param ghoBalanceBefore The GHO held by sGho before the funding
+   * @param ghoAmount Amount of GHO funded, expressed in asset units
+   * @param ghoBalanceBefore The GHO held by sGho before the funding, expressed in asset units
    */
   function _finalizeFunding(
     address source,

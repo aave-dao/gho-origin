@@ -1153,4 +1153,119 @@ contract TestGsm4626Edge is TestGhoBase {
       'Unexpected booked yield'
     );
   }
+
+  /// @dev Limits can exceed the GHO held by the reserve, so sellers can empty it. A buy that fits
+  /// within `used` must still work, and the yield is booked once the reserve holds GHO again.
+  function testBuyAssetWhenReserveIsEmpty() public {
+    uint256 shares = 1_000_000e6;
+    uint256 yield = 10_000e18;
+    GHO_GSM_4626.updateFeeStrategy(address(0));
+    GHO_RESERVE.transfer(FAUCET, GHO_TOKEN.balanceOf(address(GHO_RESERVE)) - 1_000_000e18);
+
+    _mintVaultShares(USDX_4626_TOKEN, USDX_TOKEN, ALICE, shares);
+    vm.startPrank(ALICE);
+    USDX_4626_TOKEN.approve(address(GHO_GSM_4626), shares);
+    GHO_GSM_4626.sellAsset(shares, ALICE);
+    GHO_TOKEN.transfer(BOB, 101_000e18);
+    vm.stopPrank();
+
+    // share price 1.00 -> 1.01
+    _changeExchangeRate(USDX_4626_TOKEN, USDX_TOKEN, 10_000e6, true);
+
+    (uint256 limit, uint256 used) = GHO_RESERVE.getUsage(address(GHO_GSM_4626));
+    (uint256 excess, ) = GHO_GSM_4626.getCurrentBacking();
+    assertGt(limit, used, 'Unexpected limit reached');
+    assertEq(excess, yield, 'Unexpected excess');
+    assertEq(GHO_TOKEN.balanceOf(address(GHO_RESERVE)), 0, 'Unexpected reserve balance');
+
+    vm.startPrank(BOB);
+    GHO_TOKEN.approve(address(GHO_GSM_4626), type(uint256).max);
+    (uint256 assetBought, uint256 ghoSold) = GHO_GSM_4626.buyAsset(100_000e6, BOB);
+    vm.stopPrank();
+    assertEq(assetBought, 100_000e6, 'Unexpected asset bought');
+    assertEq(ghoSold, 101_000e18, 'Unexpected GHO sold');
+    assertEq(USDX_4626_TOKEN.balanceOf(BOB), 100_000e6, 'Unexpected BOB shares');
+    assertEq(GHO_TOKEN.balanceOf(address(GHO_RESERVE)), 101_000e18, 'Unexpected reserve refill');
+    assertEq(GHO_GSM_4626.getAccruedFees(), 0, 'Unexpected booked yield');
+
+    // the refilled reserve lets the whole yield be booked
+    uint256 treasuryBefore = GHO_TOKEN.balanceOf(TREASURY);
+    GHO_GSM_4626.distributeFeesToTreasury();
+    assertEq(GHO_TOKEN.balanceOf(TREASURY) - treasuryBefore, yield, 'Unexpected treasury yield');
+    (excess, ) = GHO_GSM_4626.getCurrentBacking();
+    assertEq(excess, 0, 'Unexpected final excess');
+  }
+
+  /// @dev Unbooked yield is not part of `used`, so buying the whole position at once reverts while the
+  /// reserve is empty. The first of two smaller buys refills the reserve, which lets the second book it.
+  function testFullUnwindNeedsTwoBuysWhenReserveIsEmpty() public {
+    uint256 shares = 1_000_000e6;
+    GHO_GSM_4626.updateFeeStrategy(address(0));
+
+    _mintVaultShares(USDX_4626_TOKEN, USDX_TOKEN, ALICE, shares);
+    vm.startPrank(ALICE);
+    USDX_4626_TOKEN.approve(address(GHO_GSM_4626), shares);
+    GHO_GSM_4626.sellAsset(shares, ALICE);
+    vm.stopPrank();
+
+    GHO_RESERVE.transfer(FAUCET, GHO_TOKEN.balanceOf(address(GHO_RESERVE)));
+    // share price 1.00 -> 1.01
+    _changeExchangeRate(USDX_4626_TOKEN, USDX_TOKEN, 10_000e6, true);
+    ghoFaucet(ALICE, 10_000e18);
+
+    vm.startPrank(ALICE);
+    GHO_TOKEN.approve(address(GHO_GSM_4626), type(uint256).max);
+    // costs 1.01M GHO but only 1M GHO is in `used`
+    vm.expectRevert(stdError.arithmeticError);
+    GHO_GSM_4626.buyAsset(shares, ALICE);
+
+    GHO_GSM_4626.buyAsset(shares / 2, ALICE);
+    GHO_GSM_4626.buyAsset(shares / 2, ALICE);
+    vm.stopPrank();
+
+    assertEq(GHO_GSM_4626.getAvailableLiquidity(), 0, 'Unexpected final liquidity');
+    assertEq(GHO_GSM_4626.getUsed(), 0, 'Unexpected final used');
+    assertEq(GHO_GSM_4626.getAccruedFees(), 10_000e18, 'Unexpected booked yield');
+  }
+
+  /// @dev Yield is booked up to the lowest of the excess, the remaining limit and the reserve balance.
+  function testFuzzYieldIsCappedByReserveBalance(
+    uint256 yieldAssets,
+    uint256 headroom,
+    uint256 reserveBalance
+  ) public {
+    uint256 shares = 1_000_000e6;
+    yieldAssets = bound(yieldAssets, 0, 1_000_000e6);
+    headroom = bound(headroom, 0, 2_000_000e18);
+    reserveBalance = bound(reserveBalance, 0, 2_000_000e18);
+    GHO_GSM_4626.updateFeeStrategy(address(0));
+
+    _mintVaultShares(USDX_4626_TOKEN, USDX_TOKEN, ALICE, shares);
+    vm.startPrank(ALICE);
+    USDX_4626_TOKEN.approve(address(GHO_GSM_4626), shares);
+    GHO_GSM_4626.sellAsset(shares, ALICE);
+    vm.stopPrank();
+
+    uint256 used = GHO_GSM_4626.getUsed();
+    GHO_RESERVE.setLimit(address(GHO_GSM_4626), used + headroom);
+    GHO_RESERVE.transfer(FAUCET, GHO_TOKEN.balanceOf(address(GHO_RESERVE)) - reserveBalance);
+    _changeExchangeRate(USDX_4626_TOKEN, USDX_TOKEN, yieldAssets, true);
+
+    (uint256 excess, ) = GHO_GSM_4626.getCurrentBacking();
+    uint256 expected = excess < headroom ? excess : headroom;
+    expected = expected < reserveBalance ? expected : reserveBalance;
+
+    vm.startPrank(ALICE);
+    GHO_TOKEN.approve(address(GHO_GSM_4626), type(uint256).max);
+    (, uint256 ghoSold) = GHO_GSM_4626.buyAsset(shares / 4, ALICE);
+    vm.stopPrank();
+
+    assertEq(GHO_GSM_4626.getAccruedFees(), expected, 'Unexpected booked yield');
+    assertEq(GHO_GSM_4626.getUsed(), used + expected - ghoSold, 'Unexpected used');
+    assertEq(
+      GHO_TOKEN.balanceOf(address(GHO_RESERVE)),
+      reserveBalance - expected + ghoSold,
+      'Unexpected reserve balance'
+    );
+  }
 }

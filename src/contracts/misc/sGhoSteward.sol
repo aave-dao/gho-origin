@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.10;
 
-import {AccessControl} from 'openzeppelin-contracts/contracts/access/AccessControl.sol';
 import {IERC20} from 'openzeppelin-contracts/contracts/token/ERC20/IERC20.sol';
 import {IERC4626} from 'openzeppelin-contracts/contracts/interfaces/IERC4626.sol';
 import {SafeERC20} from 'openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol';
@@ -10,9 +9,10 @@ import {RescuableBase, IRescuableBase} from 'solidity-utils/contracts/utils/Resc
 import {ICollector} from 'aave-v3-origin/contracts/treasury/ICollector.sol';
 import {IPool} from 'aave-v3-origin/contracts/interfaces/IPool.sol';
 import {AToken} from 'aave-v3-origin/contracts/protocol/tokenization/AToken.sol';
-import {PercentageMath} from 'aave-v3-origin/contracts/protocol/libraries/math/PercentageMath.sol';
 import {IsGho} from 'src/contracts/sgho/interfaces/IsGho.sol';
+import {GhoStewardBase} from 'src/contracts/misc/GhoStewardBase.sol';
 import {IsGhoSteward} from 'src/contracts/misc/interfaces/IsGhoSteward.sol';
+import {ParamLimits} from 'src/contracts/misc/libraries/ParamLimits.sol';
 
 /**
  * @title sGhoSteward
@@ -20,30 +20,16 @@ import {IsGhoSteward} from 'src/contracts/misc/interfaces/IsGhoSteward.sol';
  * @notice Helper contract for managing rate and supply cap parameters for sGho, and for funding
  * sGho with GHO from the collector.
  */
-contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
+contract sGhoSteward is GhoStewardBase, RescuableACL, IsGhoSteward {
   using SafeERC20 for IERC20;
-  using PercentageMath for uint256;
-
-  /// @inheritdoc IsGhoSteward
-  bytes32 public constant RATE_MANAGER_ROLE = keccak256('RATE_MANAGER_ROLE');
-
-  /// @inheritdoc IsGhoSteward
-  bytes32 public constant SUPPLY_CAP_MANAGER_ROLE = keccak256('SUPPLY_CAP_MANAGER_ROLE');
+  using ParamLimits for ParamLimits.RelativeLimits;
+  using ParamLimits for ParamLimits.AbsoluteLimits;
 
   /// @inheritdoc IsGhoSteward
   bytes32 public constant FUNDING_MANAGER_ROLE = keccak256('FUNDING_MANAGER_ROLE');
 
   /// @inheritdoc IsGhoSteward
-  uint256 public constant MINIMUM_FUNDING_DELAY = 1 days;
-
-  /// @inheritdoc IsGhoSteward
   uint256 public constant MINIMUM_RATE_DELAY = 5 days;
-
-  /// @inheritdoc IsGhoSteward
-  uint256 public constant MINIMUM_SUPPLY_CAP_DELAY = 36 hours;
-
-  /// @inheritdoc IsGhoSteward
-  uint256 public constant MAX_SUPPLY_CAP_PERCENT_CHANGE = PercentageMath.PERCENTAGE_FACTOR;
 
   /// @inheritdoc IsGhoSteward
   IsGho public immutable SGHO;
@@ -54,88 +40,81 @@ contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
   /// @inheritdoc IsGhoSteward
   ICollector public immutable COLLECTOR;
 
-  /// @dev Maximum amount of GHO a single funding can send, expressed in asset units
-  uint256 internal _maxFundingAmount;
-
-  /// @dev Timestamp of the last funding
-  uint256 internal _lastFundingTimestamp;
-
-  /// @dev Timestamp of the last supply cap update
-  uint256 internal _lastSupplyCapUpdateTimestamp;
+  TargetRateState internal _targetRateState;
+  SupplyCapState internal _supplyCapState;
+  FundingState internal _fundingState;
 
   /**
    * @dev Constructor.
-   * @dev Grants only `DEFAULT_ADMIN_ROLE`. Every other role is granted by the admin afterwards.
-   * @param owner Address granted `DEFAULT_ADMIN_ROLE`
+   * @dev `FUNDING_MANAGER_ROLE` is granted by the admin afterwards.
+   * @param admin Address granted `DEFAULT_ADMIN_ROLE` and `PAUSE_GUARDIAN_ROLE`
+   * @param guardian Address granted `PAUSE_GUARDIAN_ROLE`
+   * @param riskCouncil Address granted `RISK_COUNCIL_ROLE`
    * @param sGho Address of the sGho contract
    * @param collector Address of the collector funding sGho
-   * @param maxFundingAmount Maximum amount of GHO a single funding can send, expressed in asset units
    */
-  constructor(address owner, address sGho, address collector, uint256 maxFundingAmount) {
-    if (owner == address(0) || sGho == address(0) || collector == address(0)) {
-      revert ZeroAddress();
-    }
+  constructor(
+    address admin,
+    address guardian,
+    address riskCouncil,
+    address sGho,
+    address collector
+  ) GhoStewardBase(admin, guardian, riskCouncil) {
+    require(sGho != address(0) && collector != address(0), ZeroAddress());
+    address gho = IsGho(sGho).GHO();
+    require(gho != address(0), ZeroAddress());
 
     SGHO = IsGho(sGho);
-    address gho = SGHO.GHO();
-    if (gho == address(0)) {
-      revert ZeroAddress();
-    }
-
-    GHO = IERC20(gho);
     COLLECTOR = ICollector(collector);
-    _maxFundingAmount = maxFundingAmount;
-
-    _grantRole(DEFAULT_ADMIN_ROLE, owner);
+    GHO = IERC20(gho);
   }
 
   /// @inheritdoc IsGhoSteward
-  function setTargetRate(
-    uint16 targetRate,
+  function updateTargetRate(
+    uint16 newTargetRate,
     uint40 effectiveAt
-  ) external onlyRole(RATE_MANAGER_ROLE) {
-    if (targetRate == SGHO.targetRate()) {
-      revert RateUnchanged();
-    }
-    if (effectiveAt < block.timestamp + MINIMUM_RATE_DELAY) {
-      revert EffectiveTimestampTooSoon();
-    }
+  ) external onlyRoleWhenNotPaused(RISK_COUNCIL_ROLE) {
+    uint256 currentTargetRate = SGHO.targetRate();
 
-    SGHO.setTargetRate(targetRate, effectiveAt);
-    emit TargetRateScheduled(msg.sender, targetRate, effectiveAt);
+    require(newTargetRate != currentTargetRate, NoChange());
+    require(effectiveAt >= block.timestamp + MINIMUM_RATE_DELAY, EffectiveTimestampTooSoon());
+
+    TargetRateState storage state = _targetRateState;
+    ParamLimits.validateDelay({lastUpdated: state.lastUpdated, minDelay: state.config.minDelay});
+    state.config.targetRate.validateUpdate({
+      currentValue: currentTargetRate,
+      newValue: newTargetRate
+    });
+    state.lastUpdated = uint40(block.timestamp);
+
+    SGHO.setTargetRate(newTargetRate, effectiveAt);
+    emit TargetRateScheduled(msg.sender, newTargetRate, effectiveAt);
   }
 
   /// @inheritdoc IsGhoSteward
-  function cancelTargetRate() external onlyRole(RATE_MANAGER_ROLE) {
+  function cancelTargetRate() external onlyRole(RISK_COUNCIL_ROLE) {
     SGHO.cancelPendingTargetRate();
     emit TargetRateCancelled(msg.sender);
   }
 
   /// @inheritdoc IsGhoSteward
-  function setSupplyCap(uint256 supplyCap) external onlyRole(SUPPLY_CAP_MANAGER_ROLE) {
+  function updateSupplyCap(uint256 newSupplyCap) external onlyRoleWhenNotPaused(RISK_COUNCIL_ROLE) {
     uint256 currentSupplyCap = SGHO.supplyCap();
 
-    if (currentSupplyCap == supplyCap) {
-      revert SupplyCapUnchanged();
-    }
-    if (block.timestamp - _lastSupplyCapUpdateTimestamp < MINIMUM_SUPPLY_CAP_DELAY) {
-      revert DebounceNotRespected();
-    }
-    uint256 change = supplyCap > currentSupplyCap
-      ? supplyCap - currentSupplyCap
-      : currentSupplyCap - supplyCap;
-    if (change > currentSupplyCap.percentMul(MAX_SUPPLY_CAP_PERCENT_CHANGE)) {
-      revert UpdateNotInRange();
-    }
+    require(currentSupplyCap != 0, UpdateFromZeroNotAllowed());
+    require(newSupplyCap != currentSupplyCap, NoChange());
 
-    _lastSupplyCapUpdateTimestamp = block.timestamp;
+    SupplyCapState storage state = _supplyCapState;
+    ParamLimits.validateDelay({lastUpdated: state.lastUpdated, minDelay: state.config.minDelay});
+    state.config.supplyCap.validateUpdate({currentValue: currentSupplyCap, newValue: newSupplyCap});
+    state.lastUpdated = uint40(block.timestamp);
 
-    SGHO.setSupplyCap(supplyCap);
-    emit SupplyCapUpdated(msg.sender, supplyCap);
+    SGHO.setSupplyCap(newSupplyCap);
+    emit SupplyCapUpdated(msg.sender, newSupplyCap);
   }
 
   /// @inheritdoc IsGhoSteward
-  function fundSGho(uint256 ghoAmount) external onlyRole(FUNDING_MANAGER_ROLE) {
+  function fundSGho(uint256 ghoAmount) external onlyRoleWhenNotPaused(FUNDING_MANAGER_ROLE) {
     uint256 ghoBalanceBefore = _validateFunding(ghoAmount);
 
     uint256 sourceBalanceBefore = GHO.balanceOf(address(this));
@@ -153,13 +132,11 @@ contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
   function fundSGhoFromAToken(
     address aToken,
     uint256 ghoAmount
-  ) external onlyRole(FUNDING_MANAGER_ROLE) {
+  ) external onlyRoleWhenNotPaused(FUNDING_MANAGER_ROLE) {
     uint256 ghoBalanceBefore = _validateFunding(ghoAmount);
 
     IPool pool = AToken(aToken).POOL();
-    if (pool.getReserveAToken(address(GHO)) != aToken) {
-      revert InvalidFundingSource();
-    }
+    require(pool.getReserveAToken(address(GHO)) == aToken, InvalidFundingSource());
 
     uint256 sourceBalanceBefore = IERC20(aToken).balanceOf(address(this));
     COLLECTOR.transfer(IERC20(aToken), address(this), ghoAmount);
@@ -177,12 +154,13 @@ contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
   function fundSGhoFromVault(
     address vault,
     uint256 ghoAmount
-  ) external onlyRole(FUNDING_MANAGER_ROLE) {
+  ) external onlyRoleWhenNotPaused(FUNDING_MANAGER_ROLE) {
     uint256 ghoBalanceBefore = _validateFunding(ghoAmount);
 
-    if (vault == address(SGHO) || IERC4626(vault).asset() != address(GHO)) {
-      revert InvalidFundingSource();
-    }
+    require(
+      vault != address(SGHO) && IERC4626(vault).asset() == address(GHO),
+      InvalidFundingSource()
+    );
 
     uint256 sourceBalanceBefore = IERC20(vault).balanceOf(address(this));
     COLLECTOR.transfer(IERC20(vault), address(this), IERC4626(vault).previewWithdraw(ghoAmount));
@@ -197,13 +175,31 @@ contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
   }
 
   /// @inheritdoc IsGhoSteward
-  function setMaxFundingAmount(uint256 maxFundingAmount) external onlyRole(DEFAULT_ADMIN_ROLE) {
-    if (maxFundingAmount == _maxFundingAmount) {
-      revert MaxFundingAmountUnchanged();
-    }
+  function setTargetRateConfig(
+    TargetRateConfig calldata config
+  ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    config.targetRate.validateLimits();
 
-    _maxFundingAmount = maxFundingAmount;
-    emit MaxFundingAmountUpdated(msg.sender, maxFundingAmount);
+    _targetRateState.config = config;
+    emit TargetRateConfigUpdated(config);
+  }
+
+  /// @inheritdoc IsGhoSteward
+  function setSupplyCapConfig(
+    SupplyCapConfig calldata config
+  ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    config.supplyCap.validateLimits();
+
+    _supplyCapState.config = config;
+    emit SupplyCapConfigUpdated(config);
+  }
+
+  /// @inheritdoc IsGhoSteward
+  function setFundingConfig(FundingConfig calldata config) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    ParamLimits.validateLimits({minValue: config.minAmount, maxValue: config.maxAmount});
+
+    _fundingState.config = config;
+    emit FundingConfigUpdated(config);
   }
 
   /// @inheritdoc IRescuableBase
@@ -214,38 +210,52 @@ contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
   }
 
   /// @inheritdoc IsGhoSteward
-  function getMaxFundingAmount() external view returns (uint256) {
-    return _maxFundingAmount;
+  function getTargetRateConfig() external view returns (TargetRateConfig memory) {
+    return _targetRateState.config;
   }
 
   /// @inheritdoc IsGhoSteward
-  function getLastFundingTimestamp() external view returns (uint256) {
-    return _lastFundingTimestamp;
+  function getSupplyCapConfig() external view returns (SupplyCapConfig memory) {
+    return _supplyCapState.config;
   }
 
   /// @inheritdoc IsGhoSteward
-  function getLastSupplyCapUpdateTimestamp() external view returns (uint256) {
-    return _lastSupplyCapUpdateTimestamp;
+  function getFundingConfig() external view returns (FundingConfig memory) {
+    return _fundingState.config;
+  }
+
+  /// @inheritdoc IsGhoSteward
+  function getTargetRateLastUpdated() external view returns (uint40) {
+    return _targetRateState.lastUpdated;
+  }
+
+  /// @inheritdoc IsGhoSteward
+  function getSupplyCapLastUpdated() external view returns (uint40) {
+    return _supplyCapState.lastUpdated;
+  }
+
+  /// @inheritdoc IsGhoSteward
+  function getFundingLastUpdated() external view returns (uint40) {
+    return _fundingState.lastUpdated;
   }
 
   /**
-   * @dev Validates the funding against `MINIMUM_FUNDING_DELAY` and the maximum funding amount.
+   * @dev Validates the funding against its limits.
    * @dev Records the funding timestamp.
    * @param ghoAmount Amount of GHO to fund, expressed in asset units
    * @return The GHO held by sGho before the funding, expressed in asset units
    */
   function _validateFunding(uint256 ghoAmount) internal returns (uint256) {
-    if (block.timestamp - _lastFundingTimestamp < MINIMUM_FUNDING_DELAY) {
-      revert DebounceNotRespected();
-    }
-    if (ghoAmount == 0) {
-      revert InvalidAmount();
-    }
-    if (ghoAmount > _maxFundingAmount) {
-      revert FundingAmountExceeded(_maxFundingAmount);
-    }
+    require(ghoAmount != 0, InvalidAmount());
 
-    _lastFundingTimestamp = block.timestamp;
+    FundingState storage state = _fundingState;
+    ParamLimits.validateDelay({lastUpdated: state.lastUpdated, minDelay: state.config.minDelay});
+    ParamLimits.validateRange({
+      value: ghoAmount,
+      minValue: state.config.minAmount,
+      maxValue: state.config.maxAmount
+    });
+    state.lastUpdated = uint40(block.timestamp);
 
     return GHO.balanceOf(address(SGHO));
   }
@@ -265,14 +275,10 @@ contract sGhoSteward is AccessControl, RescuableACL, IsGhoSteward {
     uint256 ghoAmount,
     uint256 ghoBalanceBefore
   ) internal {
-    if (GHO.balanceOf(address(SGHO)) < ghoBalanceBefore + ghoAmount) {
-      revert FundingNotReceived();
-    }
+    require(GHO.balanceOf(address(SGHO)) >= ghoBalanceBefore + ghoAmount, FundingNotReceived());
 
     uint256 sourceBalance = IERC20(source).balanceOf(address(this));
-    if (sourceBalance < sourceBalanceBefore) {
-      revert FundingSourceOverdrawn();
-    }
+    require(sourceBalance >= sourceBalanceBefore, FundingSourceOverdrawn());
     if (sourceBalance > sourceBalanceBefore) {
       IERC20(source).safeTransfer(address(COLLECTOR), sourceBalance - sourceBalanceBefore);
     }

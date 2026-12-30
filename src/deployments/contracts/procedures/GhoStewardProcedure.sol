@@ -64,9 +64,19 @@ contract GhoStewardProcedure {
   }
 
   function _deployGhoGsmSteward(
-    address fixedFeeStrategyFactory,
-    address riskCouncil
+    address admin,
+    address guardian,
+    address riskCouncil,
+    address fixedFeeStrategyFactory
   ) internal returns (address) {
-    return address(new GhoGsmSteward(fixedFeeStrategyFactory, riskCouncil));
+    return
+      address(
+        new GhoGsmSteward({
+          admin: admin,
+          guardian: guardian,
+          riskCouncil: riskCouncil,
+          fixedFeeStrategyFactory: fixedFeeStrategyFactory
+        })
+      );
   }
 }

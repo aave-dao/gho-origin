@@ -37,6 +37,24 @@ library Client {
   function _argsToBytes(EVMExtraArgsV1 memory extraArgs) internal pure returns (bytes memory bts) {
     return abi.encodeWithSelector(EVM_EXTRA_ARGS_V1_TAG, extraArgs);
   }
+
+  // bytes4(keccak256("CCIP EVMExtraArgsV2"));
+  bytes4 public constant EVM_EXTRA_ARGS_V2_TAG = 0x181dcf10;
+
+  /// @param gasLimit: gas limit for the callback on the destination chain.
+  /// @param allowOutOfOrderExecution: if true, it indicates that the message can be executed in any order relative to
+  /// other messages from the same sender. This value's default varies by chain. On some chains, a particular value is
+  /// enforced, meaning if the expected value is not set, the message request will revert.
+  struct GenericExtraArgs {
+    uint256 gasLimit;
+    bool allowOutOfOrderExecution;
+  }
+
+  function _argsToBytes(
+    GenericExtraArgs memory extraArgs
+  ) internal pure returns (bytes memory bts) {
+    return abi.encodeWithSelector(EVM_EXTRA_ARGS_V2_TAG, extraArgs);
+  }
 }
 
 /// @notice Implements Token Bucket rate limiting.
@@ -236,4 +254,42 @@ interface IUpgradeableLockReleaseTokenPool {
     RateLimiter.Config memory outboundConfig,
     RateLimiter.Config memory inboundConfig
   ) external;
+}
+
+/// @dev Reduced interface of the CCIP Router, for contracts sending messages
+interface IRouterClient {
+  error UnsupportedDestinationChain(uint64 destChainSelector);
+  error InsufficientFeeTokenAmount();
+  error InvalidMsgValue();
+
+  /// @param destinationChainSelector The destination chainSelector.
+  /// @param message The cross-chain CCIP message including data and/or tokens.
+  /// @return fee returns execution fee for the message.
+  /// delivery to destination chain, denominated in the feeToken specified in the message
+  /// @dev Reverts with appropriate reason upon invalid message
+  function getFee(
+    uint64 destinationChainSelector,
+    Client.EVM2AnyMessage memory message
+  ) external view returns (uint256 fee);
+
+  /// @notice Request a message to be sent to the destination chain.
+  /// @param destinationChainSelector The destination chain ID.
+  /// @param message The cross-chain CCIP message including data and/or tokens.
+  /// @return messageId The message ID.
+  /// @dev Note if msg.value is larger than the required fee (from getFee) we accept
+  /// the overpayment with no refund.
+  /// @dev Reverts with appropriate reason upon invalid message
+  function ccipSend(
+    uint64 destinationChainSelector,
+    Client.EVM2AnyMessage calldata message
+  ) external payable returns (bytes32);
+}
+
+/// @notice Application contracts that intend to receive messages from the router should implement this interface.
+interface IAny2EVMMessageReceiver {
+  /// @notice Called by the Router to deliver a message. If this reverts, any token transfers also revert.
+  /// The message will move to a FAILED state and become available for manual execution.
+  /// @param message CCIP Message.
+  /// @dev Note ensure you check the msg.sender is the OffRampRouter.
+  function ccipReceive(Client.Any2EVMMessage calldata message) external;
 }

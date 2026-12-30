@@ -5,7 +5,7 @@ Before upgrading a GSM proxy, check that the storage layout of the new implement
 To move an existing GSM to a new implementation, deploy a new GSM and migrate to it in one governance payload:
 
 1. Deploy a new proxy with the new implementation and initialize it.
-2. Configure the new GSM like the old one: exposure cap, fee strategy, `SWAP_FREEZER_ROLE` for the oracle swap freezer and `CONFIGURATOR_ROLE` for the GSM steward. Add it to `GhoReserve` as an entity with a limit, and to `GsmRegistry`.
+2. Configure the new GSM like the old one: exposure cap, fee strategy, `SWAP_FREEZER_ROLE` for the oracle swap freezer and `CONFIGURATOR_ROLE` for the GSM steward. Add it to `GhoReserve` as an entity with a limit, and to `GsmRegistry`. Set its limits in the GSM steward, otherwise the Risk Council can't update it.
 3. On the old GSM, call `distributeFeesToTreasury`, grant `LIQUIDATOR_ROLE` to the executor and call `seize()`. This sends its underlying to the treasury and disables swaps permanently.
 4. Sell the seized underlying into the new GSM, and use the GHO to `burnAfterSeize` the old GSM's used GHO. Cover any shortfall from the Collector.
 5. Retire the old GSM: set its `GhoReserve` limit to 0 and call `removeEntity`, remove it from `GsmRegistry`, revoke its roles and cancel its swap freezer keeper.

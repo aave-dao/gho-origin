@@ -1,530 +1,447 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.0;
 
+import {Pausable} from 'openzeppelin-contracts/contracts/utils/Pausable.sol';
 import {RateLimiter} from 'src/contracts/dependencies/ccip/Ccip.sol';
-
+import {IGhoStewardBase} from 'src/contracts/misc/interfaces/IGhoStewardBase.sol';
+import {IPausableACL} from 'src/contracts/misc/interfaces/IPausableACL.sol';
+import {ParamLimits} from 'src/contracts/misc/libraries/ParamLimits.sol';
+import {IGhoCcipSteward} from 'src/contracts/misc/interfaces/IGhoCcipSteward.sol';
 import './TestGhoBase.t.sol';
 
 contract TestGhoCcipSteward is TestGhoBase {
-  RateLimiter.Config rateLimitConfig =
-    RateLimiter.Config({isEnabled: true, capacity: type(uint128).max, rate: 1e15});
-  uint64 remoteChainSelector = 2;
+  uint40 internal constant MIN_DELAY = 1 days;
+  uint40 internal constant BRIDGE_LIMIT_MIN_DELAY = 2 days;
+  uint64 internal constant LANE_1 = 2;
+  uint64 internal constant LANE_2 = 3;
+  uint256 internal constant BRIDGE_LIMIT = 265_000_000 ether;
+  uint128 internal constant CAPACITY = 5_000_000 ether;
+  uint128 internal constant RATE = 1000 ether;
+  uint128 internal constant INBOUND_CAPACITY = 4_000_000 ether;
+  uint128 internal constant INBOUND_RATE = 900 ether;
 
-  event ChainConfigured(
-    uint64 remoteChainSelector,
-    RateLimiter.Config outboundRateLimiterConfig,
-    RateLimiter.Config inboundRateLimiterConfig
-  );
+  address internal ADMIN = makeAddr('ADMIN');
+  address internal GUARDIAN = makeAddr('GUARDIAN');
+
+  bytes32 internal RISK_COUNCIL_ROLE;
 
   function setUp() public {
-    // Deploy Gho CCIP Steward
     GHO_CCIP_STEWARD = GhoCcipSteward(
       _deployGhoCcipSteward({
-        ghoToken: address(GHO_TOKEN),
-        ghoTokenPool: address(GHO_TOKEN_POOL),
+        admin: ADMIN,
+        guardian: GUARDIAN,
         riskCouncil: RISK_COUNCIL,
-        bridgeLimitEnabled: true
+        ghoTokenPool: address(GHO_TOKEN_POOL)
       })
     );
+    RISK_COUNCIL_ROLE = GHO_CCIP_STEWARD.RISK_COUNCIL_ROLE();
 
-    /// @dev Since block.timestamp starts at 0 this is a necessary condition (block.timestamp > `MINIMUM_DELAY`) for the timelocked contract methods to work.
-    vm.warp(GHO_CCIP_STEWARD.MINIMUM_DELAY() + 1);
-
-    // Grant accesses to the Steward
+    _setLane(LANE_1, true, true);
+    _setLane(LANE_2, true, true);
     vm.startPrank(GHO_TOKEN_POOL.owner());
+    GHO_TOKEN_POOL.setBridgeLimit(BRIDGE_LIMIT);
     GHO_TOKEN_POOL.setRateLimitAdmin(address(GHO_CCIP_STEWARD));
     GHO_TOKEN_POOL.setBridgeLimitAdmin(address(GHO_CCIP_STEWARD));
     vm.stopPrank();
+
+    _setBridgeLimitConfig(_bridgeLimitConfig());
+    _setRateLimitConfig(LANE_1, _rateLimitConfig());
+    _setRateLimitConfig(LANE_2, _rateLimitConfig());
+    vm.warp(BRIDGE_LIMIT_MIN_DELAY);
   }
 
   function testConstructor() public view {
-    assertEq(GHO_CCIP_STEWARD.MINIMUM_DELAY(), MINIMUM_DELAY_V2);
-
-    assertEq(GHO_CCIP_STEWARD.GHO_TOKEN(), address(GHO_TOKEN));
+    bytes32 guardianRole = GHO_CCIP_STEWARD.PAUSE_GUARDIAN_ROLE();
+    assertTrue(GHO_CCIP_STEWARD.hasRole(DEFAULT_ADMIN_ROLE, ADMIN));
+    assertTrue(GHO_CCIP_STEWARD.hasRole(guardianRole, ADMIN));
+    assertTrue(GHO_CCIP_STEWARD.hasRole(guardianRole, GUARDIAN));
+    assertTrue(GHO_CCIP_STEWARD.hasRole(RISK_COUNCIL_ROLE, RISK_COUNCIL));
+    assertFalse(GHO_CCIP_STEWARD.hasRole(DEFAULT_ADMIN_ROLE, GUARDIAN));
+    assertFalse(GHO_CCIP_STEWARD.hasRole(guardianRole, RISK_COUNCIL));
     assertEq(GHO_CCIP_STEWARD.GHO_TOKEN_POOL(), address(GHO_TOKEN_POOL));
-    assertEq(GHO_CCIP_STEWARD.RISK_COUNCIL(), RISK_COUNCIL);
   }
 
-  function testRevertConstructorInvalidGhoToken() public {
-    vm.expectRevert('INVALID_GHO_TOKEN');
-    new GhoCcipSteward(address(0), address(0x002), address(0x003), true);
+  function testRevertConstructorZeroAddress() public {
+    vm.expectRevert(IPausableACL.ZeroAddress.selector);
+    new GhoCcipSteward(ADMIN, GUARDIAN, address(0), address(GHO_TOKEN_POOL));
+    vm.expectRevert(IPausableACL.ZeroAddress.selector);
+    new GhoCcipSteward(ADMIN, GUARDIAN, RISK_COUNCIL, address(0));
   }
 
-  function testRevertConstructorInvalidGhoTokenPool() public {
-    vm.expectRevert('INVALID_GHO_TOKEN_POOL');
-    new GhoCcipSteward(address(0x001), address(0), address(0x003), true);
+  function testSetBridgeLimitConfig() public {
+    IGhoCcipSteward.BridgeLimitConfig memory config = _bridgeLimitConfig();
+    config.bridgeLimit.maxPercentChange = 5;
+
+    vm.expectEmit(address(GHO_CCIP_STEWARD));
+    emit IGhoCcipSteward.BridgeLimitConfigUpdated(config);
+    _setBridgeLimitConfig(config);
+
+    assertEq(abi.encode(GHO_CCIP_STEWARD.getBridgeLimitConfig()), abi.encode(config));
   }
 
-  function testRevertConstructorInvalidRiskCouncil() public {
-    vm.expectRevert('INVALID_RISK_COUNCIL');
-    new GhoCcipSteward(address(0x001), address(0x002), address(0), true);
+  /// @dev Each lane has its own limits
+  function testSetRateLimitConfig() public {
+    IGhoCcipSteward.RateLimitConfig memory config = _rateLimitConfig();
+    config.capacity.maxValue = 2 * CAPACITY;
+
+    vm.expectEmit(address(GHO_CCIP_STEWARD));
+    emit IGhoCcipSteward.RateLimitConfigUpdated(LANE_1, config);
+    _setRateLimitConfig(LANE_1, config);
+
+    assertEq(abi.encode(GHO_CCIP_STEWARD.getRateLimitConfig(LANE_1)), abi.encode(config));
+    assertEq(
+      abi.encode(GHO_CCIP_STEWARD.getRateLimitConfig(LANE_2)),
+      abi.encode(_rateLimitConfig())
+    );
+  }
+
+  function testSetBridgeLimitConfigKeepsDelay() public {
+    _updateBridgeLimit(BRIDGE_LIMIT + 1);
+    _setBridgeLimitConfig(_bridgeLimitConfig());
+
+    assertEq(GHO_CCIP_STEWARD.getBridgeLimitLastUpdated(), vm.getBlockTimestamp());
+    vm.expectRevert(ParamLimits.DebounceNotRespected.selector);
+    _updateBridgeLimit(BRIDGE_LIMIT + 2);
+  }
+
+  function testSetRateLimitConfigKeepsDelay() public {
+    _updateRateLimit(LANE_1, _limit(CAPACITY + 1, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
+    _setRateLimitConfig(LANE_1, _rateLimitConfig());
+
+    assertEq(GHO_CCIP_STEWARD.getRateLimitLastUpdated(LANE_1), vm.getBlockTimestamp());
+    vm.expectRevert(ParamLimits.DebounceNotRespected.selector);
+    _updateRateLimit(LANE_1, _limit(CAPACITY + 2, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
+  }
+
+  function testRevertSetConfigNotAdmin() public {
+    bytes memory err = AccessControlErrorsLib.UNAUTHORIZED_ACCOUNT(
+      DEFAULT_ADMIN_ROLE,
+      RISK_COUNCIL
+    );
+    vm.startPrank(RISK_COUNCIL);
+    vm.expectRevert(err);
+    GHO_CCIP_STEWARD.setBridgeLimitConfig(_bridgeLimitConfig());
+    vm.expectRevert(err);
+    GHO_CCIP_STEWARD.setRateLimitConfig(LANE_1, _rateLimitConfig());
+    vm.stopPrank();
+  }
+
+  function testRevertSetConfigMinAboveMax() public {
+    IGhoCcipSteward.BridgeLimitConfig memory config = _bridgeLimitConfig();
+    (config.bridgeLimit.minValue, config.bridgeLimit.maxValue) = (2, 1);
+    vm.expectRevert(ParamLimits.InvalidLimits.selector);
+    _setBridgeLimitConfig(config);
+
+    IGhoCcipSteward.RateLimitConfig memory rateLimit = _rateLimitConfig();
+    (rateLimit.capacity.minValue, rateLimit.capacity.maxValue) = (2, 1);
+    vm.expectRevert(ParamLimits.InvalidLimits.selector);
+    _setRateLimitConfig(LANE_1, rateLimit);
+
+    rateLimit = _rateLimitConfig();
+    (rateLimit.rate.minValue, rateLimit.rate.maxValue) = (2, 1);
+    vm.expectRevert(ParamLimits.InvalidLimits.selector);
+    _setRateLimitConfig(LANE_1, rateLimit);
+  }
+
+  function testRevertUpdateNotRiskCouncil() public {
+    bytes memory err = AccessControlErrorsLib.UNAUTHORIZED_ACCOUNT(RISK_COUNCIL_ROLE, ADMIN);
+    vm.startPrank(ADMIN);
+    vm.expectRevert(err);
+    GHO_CCIP_STEWARD.updateBridgeLimit(BRIDGE_LIMIT + 1);
+    vm.expectRevert(err);
+    GHO_CCIP_STEWARD.updateRateLimit(
+      LANE_1,
+      _limit(CAPACITY + 1, RATE),
+      _limit(INBOUND_CAPACITY, INBOUND_RATE)
+    );
+    vm.stopPrank();
+  }
+
+  function testRevertUpdatePaused() public {
+    vm.prank(GUARDIAN);
+    GHO_CCIP_STEWARD.pause();
+    vm.expectRevert(Pausable.EnforcedPause.selector);
+    _updateBridgeLimit(BRIDGE_LIMIT + 1);
+    vm.expectRevert(Pausable.EnforcedPause.selector);
+    _updateRateLimit(LANE_1, _limit(CAPACITY + 1, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
+
+    vm.prank(GUARDIAN);
+    GHO_CCIP_STEWARD.unpause();
+    _updateBridgeLimit(BRIDGE_LIMIT + 1);
+    _updateRateLimit(LANE_1, _limit(CAPACITY + 1, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
+  }
+
+  function testRevertUpdateNotConfigured() public {
+    IGhoCcipSteward.BridgeLimitConfig memory emptyBridgeLimit;
+    _setBridgeLimitConfig(emptyBridgeLimit);
+    IGhoCcipSteward.RateLimitConfig memory emptyRateLimit;
+    _setRateLimitConfig(LANE_1, emptyRateLimit);
+
+    vm.expectRevert(ParamLimits.MinDelayNotSet.selector);
+    _updateBridgeLimit(BRIDGE_LIMIT + 1);
+    vm.expectRevert(ParamLimits.MinDelayNotSet.selector);
+    _updateRateLimit(LANE_1, _limit(CAPACITY + 1, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
+    vm.expectRevert(ParamLimits.MinDelayNotSet.selector);
+    _updateRateLimit(LANE_1, _limit(CAPACITY, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE + 1));
   }
 
   function testUpdateBridgeLimit() public {
-    uint256 oldBridgeLimit = GHO_TOKEN_POOL.getBridgeLimit();
-    uint256 newBridgeLimit = oldBridgeLimit + 1;
-    vm.prank(RISK_COUNCIL);
-    GHO_CCIP_STEWARD.updateBridgeLimit(newBridgeLimit);
-    uint256 currentBridgeLimit = GHO_TOKEN_POOL.getBridgeLimit();
-    assertEq(currentBridgeLimit, newBridgeLimit);
+    _updateBridgeLimit(2 * BRIDGE_LIMIT);
+    assertEq(GHO_TOKEN_POOL.getBridgeLimit(), 2 * BRIDGE_LIMIT);
+    assertEq(GHO_CCIP_STEWARD.getBridgeLimitLastUpdated(), vm.getBlockTimestamp());
+
+    skip(BRIDGE_LIMIT_MIN_DELAY - 1);
+    vm.expectRevert(ParamLimits.DebounceNotRespected.selector);
+    _updateBridgeLimit(BRIDGE_LIMIT);
+
+    skip(1);
+    _updateBridgeLimit(BRIDGE_LIMIT);
+    assertEq(GHO_TOKEN_POOL.getBridgeLimit(), BRIDGE_LIMIT);
   }
 
-  function testRevertUpdateBridgeLimitIfUnauthorized() public {
-    uint256 oldBridgeLimit = GHO_TOKEN_POOL.getBridgeLimit();
-    uint256 newBridgeLimit = oldBridgeLimit + 1;
-    vm.prank(ALICE);
-    vm.expectRevert('INVALID_CALLER');
-    GHO_CCIP_STEWARD.updateBridgeLimit(newBridgeLimit);
+  function testRevertUpdateBridgeLimitMaxChange() public {
+    vm.expectRevert(ParamLimits.MaxChangeExceeded.selector);
+    _updateBridgeLimit(2 * BRIDGE_LIMIT + 1);
   }
 
-  function testRevertUpdateBridgeLimitIfUpdatedTooSoon() public {
-    uint256 oldBridgeLimit = GHO_TOKEN_POOL.getBridgeLimit();
-    uint256 newBridgeLimit = oldBridgeLimit + 1;
-    vm.prank(RISK_COUNCIL);
-    GHO_CCIP_STEWARD.updateBridgeLimit(newBridgeLimit);
-    vm.expectRevert('DEBOUNCE_NOT_RESPECTED');
-    vm.prank(RISK_COUNCIL);
-    GHO_CCIP_STEWARD.updateBridgeLimit(newBridgeLimit);
+  function testRevertUpdateBridgeLimitNotInRange() public {
+    IGhoCcipSteward.BridgeLimitConfig memory config = _bridgeLimitConfig();
+    config.bridgeLimit.minValue = uint128(BRIDGE_LIMIT - 10);
+    config.bridgeLimit.maxValue = uint128(BRIDGE_LIMIT + 10);
+    _setBridgeLimitConfig(config);
+
+    vm.expectRevert(ParamLimits.ValueNotInRange.selector);
+    _updateBridgeLimit(BRIDGE_LIMIT - 11);
+    vm.expectRevert(ParamLimits.ValueNotInRange.selector);
+    _updateBridgeLimit(BRIDGE_LIMIT + 11);
+    _updateBridgeLimit(BRIDGE_LIMIT + 10);
   }
 
   function testRevertUpdateBridgeLimitNoChange() public {
-    uint256 oldBridgeLimit = GHO_TOKEN_POOL.getBridgeLimit();
-    vm.prank(RISK_COUNCIL);
-    vm.expectRevert('NO_CHANGE_IN_BRIDGE_LIMIT');
-    GHO_CCIP_STEWARD.updateBridgeLimit(oldBridgeLimit);
+    vm.expectRevert(IGhoStewardBase.NoChange.selector);
+    _updateBridgeLimit(BRIDGE_LIMIT);
   }
 
-  function testRevertUpdateBridgeLimitIfDisabled() public {
-    // Deploy new Gho CCIP Steward with bridge limit disabled
-    GHO_CCIP_STEWARD = GhoCcipSteward(
-      _deployGhoCcipSteward({
-        ghoToken: address(GHO_TOKEN),
-        ghoTokenPool: address(GHO_TOKEN_POOL),
-        riskCouncil: RISK_COUNCIL,
-        bridgeLimitEnabled: false
-      })
-    );
-
-    /// @dev Since block.timestamp starts at 0 this is a necessary condition (block.timestamp > `MINIMUM_DELAY`) for the timelocked contract methods to work.
-    vm.warp(GHO_CCIP_STEWARD.MINIMUM_DELAY() + 1);
-
-    // Grant accesses to the Steward
-    vm.startPrank(GHO_TOKEN_POOL.owner());
-    GHO_TOKEN_POOL.setRateLimitAdmin(address(GHO_CCIP_STEWARD));
-    GHO_TOKEN_POOL.setBridgeLimitAdmin(address(GHO_CCIP_STEWARD));
-    vm.stopPrank();
-
-    uint256 oldBridgeLimit = GHO_TOKEN_POOL.getBridgeLimit();
-    uint256 newBridgeLimit = oldBridgeLimit + 1;
-    vm.expectRevert('BRIDGE_LIMIT_DISABLED');
-    vm.prank(RISK_COUNCIL);
-    GHO_CCIP_STEWARD.updateBridgeLimit(newBridgeLimit);
-  }
-
-  function testUpdateBridgeLimitTooHigh() public {
-    uint256 oldBridgeLimit = GHO_TOKEN_POOL.getBridgeLimit();
-    uint256 newBridgeLimit = (oldBridgeLimit + 1) * 2;
-    vm.prank(RISK_COUNCIL);
-    vm.expectRevert('INVALID_BRIDGE_LIMIT_UPDATE');
-    GHO_CCIP_STEWARD.updateBridgeLimit(newBridgeLimit);
-  }
-
-  function testUpdateBridgeLimitFuzz(uint256 newBridgeLimit) public {
-    uint256 oldBridgeLimit = GHO_TOKEN_POOL.getBridgeLimit();
-    newBridgeLimit = bound(newBridgeLimit, 0, oldBridgeLimit * 2);
-    vm.assume(newBridgeLimit != oldBridgeLimit);
-    vm.prank(RISK_COUNCIL);
-    GHO_CCIP_STEWARD.updateBridgeLimit(newBridgeLimit);
-    uint256 currentBridgeLimit = GHO_TOKEN_POOL.getBridgeLimit();
-    assertEq(currentBridgeLimit, newBridgeLimit);
+  function testRevertUpdateBridgeLimitFromZero() public {
+    _updateBridgeLimit(0);
+    skip(MIN_DELAY);
+    vm.expectRevert(IGhoStewardBase.UpdateFromZeroNotAllowed.selector);
+    _updateBridgeLimit(1);
   }
 
   function testUpdateRateLimit() public {
-    RateLimiter.TokenBucket memory outboundConfig = MockUpgradeableLockReleaseTokenPool(
-      GHO_TOKEN_POOL
-    ).getCurrentOutboundRateLimiterState(remoteChainSelector);
-    RateLimiter.TokenBucket memory inboundConfig = MockUpgradeableLockReleaseTokenPool(
-      GHO_TOKEN_POOL
-    ).getCurrentInboundRateLimiterState(remoteChainSelector);
+    IGhoCcipSteward.RateLimit memory outbound = _limit(CAPACITY + 1, RATE + 2);
+    IGhoCcipSteward.RateLimit memory inbound = _limit(INBOUND_CAPACITY - 3, INBOUND_RATE - 4);
+    _updateRateLimit(LANE_1, outbound, inbound);
+    _assertLane(LANE_1, outbound, inbound);
 
-    RateLimiter.Config memory newOutboundConfig = RateLimiter.Config({
-      isEnabled: true,
-      capacity: outboundConfig.capacity + 1,
-      rate: outboundConfig.rate + 1
-    });
-
-    RateLimiter.Config memory newInboundConfig = RateLimiter.Config({
-      isEnabled: true,
-      capacity: inboundConfig.capacity + 1,
-      rate: inboundConfig.rate + 1
-    });
-
-    vm.expectEmit(false, false, false, true);
-    emit ChainConfigured(remoteChainSelector, newOutboundConfig, newInboundConfig);
-    vm.prank(RISK_COUNCIL);
-    GHO_CCIP_STEWARD.updateRateLimit(
-      remoteChainSelector,
-      newOutboundConfig.isEnabled,
-      newOutboundConfig.capacity,
-      newOutboundConfig.rate,
-      newInboundConfig.isEnabled,
-      newInboundConfig.capacity,
-      newInboundConfig.rate
-    );
+    assertEq(GHO_CCIP_STEWARD.getRateLimitLastUpdated(LANE_1), vm.getBlockTimestamp());
   }
 
-  function testRevertUpdateRateLimitIfUnauthorized() public {
-    vm.prank(ALICE);
-    vm.expectRevert('INVALID_CALLER');
-    GHO_CCIP_STEWARD.updateRateLimit(
-      remoteChainSelector,
-      rateLimitConfig.isEnabled,
-      rateLimitConfig.capacity,
-      rateLimitConfig.rate,
-      rateLimitConfig.isEnabled,
-      rateLimitConfig.capacity,
-      rateLimitConfig.rate
-    );
+  /// @dev Updating a lane does not start the delay of the others
+  function testUpdateRateLimitLanesAreIndependent() public {
+    _updateRateLimit(LANE_1, _limit(CAPACITY + 1, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
+    _updateRateLimit(LANE_2, _limit(CAPACITY + 1, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
+
+    vm.expectRevert(ParamLimits.DebounceNotRespected.selector);
+    _updateRateLimit(LANE_1, _limit(CAPACITY + 2, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
   }
 
-  function testRevertUpdateRateLimitIfUpdatedTooSoon() public {
-    RateLimiter.TokenBucket memory outboundConfig = MockUpgradeableLockReleaseTokenPool(
-      GHO_TOKEN_POOL
-    ).getCurrentOutboundRateLimiterState(remoteChainSelector);
-    RateLimiter.TokenBucket memory inboundConfig = MockUpgradeableLockReleaseTokenPool(
-      GHO_TOKEN_POOL
-    ).getCurrentInboundRateLimiterState(remoteChainSelector);
+  /// @dev Updating any of the 4 values starts the delay of all of them
+  function testUpdateRateLimitValuesShareDelay() public {
+    uint128[4] memory values = [CAPACITY, RATE, INBOUND_CAPACITY, INBOUND_RATE];
+    for (uint256 i = 0; i < 4; i++) {
+      values[i]++;
+      _updateRateLimit(LANE_1, _limit(values[0], values[1]), _limit(values[2], values[3]));
+      _assertLane(LANE_1, _limit(values[0], values[1]), _limit(values[2], values[3]));
 
-    vm.prank(RISK_COUNCIL);
-    GHO_CCIP_STEWARD.updateRateLimit(
-      remoteChainSelector,
-      outboundConfig.isEnabled,
-      outboundConfig.capacity + 1,
-      outboundConfig.rate,
-      inboundConfig.isEnabled,
-      inboundConfig.capacity,
-      inboundConfig.rate
-    );
-    vm.expectRevert('DEBOUNCE_NOT_RESPECTED');
-    vm.prank(RISK_COUNCIL);
-    GHO_CCIP_STEWARD.updateRateLimit(
-      remoteChainSelector,
-      outboundConfig.isEnabled,
-      outboundConfig.capacity + 2,
-      outboundConfig.rate,
-      inboundConfig.isEnabled,
-      inboundConfig.capacity,
-      inboundConfig.rate
+      skip(MIN_DELAY - 1);
+      for (uint256 j = 0; j < 4; j++) {
+        values[j]++;
+        vm.expectRevert(ParamLimits.DebounceNotRespected.selector);
+        _updateRateLimit(LANE_1, _limit(values[0], values[1]), _limit(values[2], values[3]));
+        values[j]--;
+      }
+      skip(1);
+    }
+  }
+
+  /// @dev A lane can be allowed to go higher than another
+  function testUpdateRateLimitUsesConfigOfLane() public {
+    IGhoCcipSteward.RateLimitConfig memory config = _rateLimitConfig();
+    config.capacity.maxValue = CAPACITY;
+    _setRateLimitConfig(LANE_2, config);
+
+    _updateRateLimit(LANE_1, _limit(2 * CAPACITY, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
+    vm.expectRevert(ParamLimits.ValueNotInRange.selector);
+    _updateRateLimit(LANE_2, _limit(CAPACITY + 1, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
+  }
+
+  /// @dev The change of each direction is measured from its own current value
+  function testRevertUpdateRateLimitMaxChange() public {
+    uint128[4] memory values = [CAPACITY, RATE, INBOUND_CAPACITY, INBOUND_RATE];
+    for (uint256 i = 0; i < 4; i++) {
+      uint128 value = values[i];
+      values[i] = value + (i % 2 == 0 ? CAPACITY : RATE) + 1;
+      vm.expectRevert(ParamLimits.MaxChangeExceeded.selector);
+      _updateRateLimit(LANE_1, _limit(values[0], values[1]), _limit(values[2], values[3]));
+      values[i] = value;
+    }
+  }
+
+  /// @dev A rate close to the capacity would remove the limit, repeated updates can't get there
+  function testRevertUpdateRateAboveMaxValue() public {
+    _updateRateLimit(LANE_1, _limit(CAPACITY, 2 * RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
+    skip(MIN_DELAY);
+    vm.expectRevert(ParamLimits.ValueNotInRange.selector);
+    _updateRateLimit(
+      LANE_1,
+      _limit(CAPACITY, 2 * RATE + 1),
+      _limit(INBOUND_CAPACITY, INBOUND_RATE)
     );
   }
 
   function testRevertUpdateRateLimitNoChange() public {
-    RateLimiter.TokenBucket memory outboundConfig = MockUpgradeableLockReleaseTokenPool(
-      GHO_TOKEN_POOL
-    ).getCurrentOutboundRateLimiterState(remoteChainSelector);
-    RateLimiter.TokenBucket memory inboundConfig = MockUpgradeableLockReleaseTokenPool(
-      GHO_TOKEN_POOL
-    ).getCurrentInboundRateLimiterState(remoteChainSelector);
-
-    vm.prank(RISK_COUNCIL);
-    vm.expectRevert('NO_CHANGE_IN_RATE_LIMIT');
-    GHO_CCIP_STEWARD.updateRateLimit(
-      remoteChainSelector,
-      outboundConfig.isEnabled,
-      outboundConfig.capacity,
-      outboundConfig.rate,
-      inboundConfig.isEnabled,
-      inboundConfig.capacity,
-      inboundConfig.rate
-    );
+    vm.expectRevert(IGhoStewardBase.NoChange.selector);
+    _updateRateLimit(LANE_1, _limit(CAPACITY, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
   }
 
+  /// @dev A disabled rate limit is unlimited, so enabling it is always stricter
+  function testUpdateRateLimitFromDisabled() public {
+    _setLane(LANE_1, false, false);
+    vm.expectRevert(ParamLimits.MaxChangeExceeded.selector);
+    _updateRateLimit(LANE_1, _limit(CAPACITY + 1, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
+
+    _updateRateLimit(LANE_1, _limit(CAPACITY, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
+    _assertLane(LANE_1, _limit(CAPACITY, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
+  }
+
+  /// @dev A direction can't be left disabled when updating the other
+  function testUpdateRateLimitFromOneDirectionDisabled() public {
+    _setLane(LANE_1, true, false);
+    vm.expectRevert(
+      abi.encodeWithSelector(
+        RateLimiter.InvalidRateLimitRate.selector,
+        RateLimiter.Config({isEnabled: true, capacity: 0, rate: 0})
+      )
+    );
+    _updateRateLimit(LANE_1, _limit(CAPACITY + 1, RATE), _limit(0, 0));
+
+    _updateRateLimit(LANE_1, _limit(CAPACITY + 1, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
+    _assertLane(LANE_1, _limit(CAPACITY + 1, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
+  }
+
+  function testRevertUpdateRateLimitUnknownLane() public {
+    vm.expectRevert(ParamLimits.MinDelayNotSet.selector);
+    _updateRateLimit(99, _limit(CAPACITY, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
+  }
+
+  /// @dev The Risk Council can't disable a rate limit, the token pool rejects 0 when it is enabled
   function testRevertUpdateRateLimitToZero() public {
-    RateLimiter.Config memory invalidConfig = RateLimiter.Config({
-      isEnabled: true,
-      capacity: 0,
-      rate: 0
-    });
-
-    // reverts because capacity or rate cannot be set to 0 when rate limit is enabled
-    // this check is enforced on the token pool (see RateLimiter._validateTokenBucketConfig)
-    vm.prank(RISK_COUNCIL);
     vm.expectRevert(
-      abi.encodeWithSelector(RateLimiter.InvalidRateLimitRate.selector, invalidConfig)
+      abi.encodeWithSelector(
+        RateLimiter.InvalidRateLimitRate.selector,
+        RateLimiter.Config({isEnabled: true, capacity: 0, rate: 0})
+      )
     );
-    GHO_CCIP_STEWARD.updateRateLimit(
-      remoteChainSelector,
-      invalidConfig.isEnabled,
-      invalidConfig.capacity,
-      invalidConfig.rate,
-      invalidConfig.isEnabled,
-      invalidConfig.capacity,
-      invalidConfig.rate
-    );
-
-    invalidConfig.rate = 10;
-    vm.prank(RISK_COUNCIL);
-    vm.expectRevert(
-      abi.encodeWithSelector(RateLimiter.InvalidRateLimitRate.selector, invalidConfig)
-    );
-    GHO_CCIP_STEWARD.updateRateLimit(
-      remoteChainSelector,
-      invalidConfig.isEnabled,
-      invalidConfig.capacity,
-      invalidConfig.rate,
-      invalidConfig.isEnabled,
-      invalidConfig.capacity,
-      invalidConfig.rate
-    );
+    _updateRateLimit(LANE_1, _limit(0, 0), _limit(INBOUND_CAPACITY, INBOUND_RATE));
   }
 
-  function testRevertUpdateRateLimitToZeroWhenDisabled() public {
-    RateLimiter.Config memory invalidConfig = RateLimiter.Config({
-      isEnabled: false,
-      capacity: 10,
-      rate: 0
-    });
-
-    // reverts because capacity and rate both have be set to 0 when rate limit is disabled
-    // this check is enforced on the token pool (see RateLimiter._validateTokenBucketConfig)
-    vm.prank(RISK_COUNCIL);
-    vm.expectRevert(
-      abi.encodeWithSelector(RateLimiter.DisabledNonZeroRateLimit.selector, invalidConfig)
-    );
-    GHO_CCIP_STEWARD.updateRateLimit(
-      remoteChainSelector,
-      invalidConfig.isEnabled,
-      invalidConfig.capacity,
-      invalidConfig.rate,
-      invalidConfig.isEnabled,
-      invalidConfig.capacity,
-      invalidConfig.rate
-    );
+  function _bridgeLimitConfig() internal pure returns (IGhoCcipSteward.BridgeLimitConfig memory) {
+    return
+      IGhoCcipSteward.BridgeLimitConfig({
+        minDelay: BRIDGE_LIMIT_MIN_DELAY,
+        bridgeLimit: ParamLimits.RelativeLimits({
+          maxPercentChange: 100_00,
+          minValue: 0,
+          maxValue: type(uint128).max
+        })
+      });
   }
 
-  function testDisableRateLimit() public {
-    RateLimiter.TokenBucket memory outboundConfig = MockUpgradeableLockReleaseTokenPool(
-      GHO_TOKEN_POOL
-    ).getCurrentOutboundRateLimiterState(remoteChainSelector);
-    RateLimiter.TokenBucket memory inboundConfig = MockUpgradeableLockReleaseTokenPool(
-      GHO_TOKEN_POOL
-    ).getCurrentInboundRateLimiterState(remoteChainSelector);
-
-    // assert both inbound & outbound rate limiters are enabled
-    assertTrue(outboundConfig.isEnabled);
-    assertGt(outboundConfig.capacity, 0);
-    assertGt(outboundConfig.rate, 0);
-
-    assertTrue(inboundConfig.isEnabled);
-    assertGt(inboundConfig.capacity, 0);
-    assertGt(inboundConfig.rate, 0);
-
-    // capacity and rate both have be set to 0 when rate limit is disabled, enforced by token pool
-    RateLimiter.Config memory disableLimitConfig = RateLimiter.Config({
-      isEnabled: false,
-      capacity: 0,
-      rate: 0
-    });
-
-    // disable both inbound & outbound config
-    vm.prank(RISK_COUNCIL);
-    GHO_CCIP_STEWARD.updateRateLimit(
-      remoteChainSelector,
-      disableLimitConfig.isEnabled,
-      disableLimitConfig.capacity,
-      disableLimitConfig.rate,
-      disableLimitConfig.isEnabled,
-      disableLimitConfig.capacity,
-      disableLimitConfig.rate
-    );
-
-    outboundConfig = MockUpgradeableLockReleaseTokenPool(GHO_TOKEN_POOL)
-      .getCurrentOutboundRateLimiterState(remoteChainSelector);
-    inboundConfig = MockUpgradeableLockReleaseTokenPool(GHO_TOKEN_POOL)
-      .getCurrentInboundRateLimiterState(remoteChainSelector);
-
-    assertFalse(outboundConfig.isEnabled);
-    assertEq(outboundConfig.capacity, 0);
-    assertEq(outboundConfig.rate, 0);
-
-    assertFalse(inboundConfig.isEnabled);
-    assertEq(inboundConfig.capacity, 0);
-    assertEq(inboundConfig.rate, 0);
+  function _rateLimitConfig() internal pure returns (IGhoCcipSteward.RateLimitConfig memory) {
+    return
+      IGhoCcipSteward.RateLimitConfig({
+        minDelay: MIN_DELAY,
+        capacity: ParamLimits.AbsoluteLimits({
+          maxAbsoluteChange: CAPACITY,
+          minValue: 0,
+          maxValue: type(uint128).max
+        }),
+        rate: ParamLimits.AbsoluteLimits({maxAbsoluteChange: RATE, minValue: 0, maxValue: 2 * RATE})
+      });
   }
 
-  function testChangeEnabledRateLimit() public {
-    RateLimiter.TokenBucket memory outboundConfig = MockUpgradeableLockReleaseTokenPool(
-      GHO_TOKEN_POOL
-    ).getCurrentOutboundRateLimiterState(remoteChainSelector);
-    RateLimiter.TokenBucket memory inboundConfig = MockUpgradeableLockReleaseTokenPool(
-      GHO_TOKEN_POOL
-    ).getCurrentInboundRateLimiterState(remoteChainSelector);
+  function _setBridgeLimitConfig(IGhoCcipSteward.BridgeLimitConfig memory config) internal {
+    vm.prank(ADMIN);
+    GHO_CCIP_STEWARD.setBridgeLimitConfig(config);
+  }
 
-    RateLimiter.Config memory disableLimitConfig = RateLimiter.Config({
-      isEnabled: false,
-      capacity: 0,
-      rate: 0
-    });
+  function _setRateLimitConfig(
+    uint64 lane,
+    IGhoCcipSteward.RateLimitConfig memory config
+  ) internal {
+    vm.prank(ADMIN);
+    GHO_CCIP_STEWARD.setRateLimitConfig(lane, config);
+  }
 
-    // disable both inbound & outbound config
-    vm.prank(RISK_COUNCIL);
-    GHO_CCIP_STEWARD.updateRateLimit(
-      remoteChainSelector,
-      disableLimitConfig.isEnabled,
-      disableLimitConfig.capacity,
-      disableLimitConfig.rate,
-      disableLimitConfig.isEnabled,
-      disableLimitConfig.capacity,
-      disableLimitConfig.rate
-    );
-
-    skip(GHO_CCIP_STEWARD.MINIMUM_DELAY() + 1);
-
-    // steward is not allowed to re-enable rate limit
-    vm.expectRevert('INVALID_RATE_LIMIT_UPDATE');
-    vm.prank(RISK_COUNCIL);
-    GHO_CCIP_STEWARD.updateRateLimit(
-      remoteChainSelector,
-      outboundConfig.isEnabled,
-      outboundConfig.capacity,
-      outboundConfig.rate,
-      inboundConfig.isEnabled,
-      inboundConfig.capacity,
-      inboundConfig.rate
-    );
-
-    // risk admin/DAO can re-enable rate limit on token pool
+  function _setLane(uint64 lane, bool isOutboundEnabled, bool isInboundEnabled) internal {
     vm.prank(GHO_TOKEN_POOL.owner());
     GHO_TOKEN_POOL.setChainRateLimiterConfig(
-      remoteChainSelector,
-      _castTokenBucketToConfig(outboundConfig),
-      _castTokenBucketToConfig(inboundConfig)
+      lane,
+      _limiterConfig(isOutboundEnabled, _limit(CAPACITY, RATE)),
+      _limiterConfig(isInboundEnabled, _limit(INBOUND_CAPACITY, INBOUND_RATE))
     );
-
-    RateLimiter.TokenBucket memory outboundConfigNew = MockUpgradeableLockReleaseTokenPool(
-      GHO_TOKEN_POOL
-    ).getCurrentOutboundRateLimiterState(remoteChainSelector);
-    RateLimiter.TokenBucket memory inboundConfigNew = MockUpgradeableLockReleaseTokenPool(
-      GHO_TOKEN_POOL
-    ).getCurrentInboundRateLimiterState(remoteChainSelector);
-
-    assertTrue(outboundConfigNew.isEnabled);
-    assertEq(outboundConfigNew.capacity, outboundConfig.capacity);
-    assertEq(outboundConfigNew.rate, outboundConfig.rate);
-
-    assertTrue(inboundConfigNew.isEnabled);
-    assertEq(inboundConfigNew.capacity, inboundConfig.capacity);
-    assertEq(inboundConfigNew.rate, inboundConfig.rate);
   }
 
-  function testChangeEnabledRateLimitOnlyOneSide() public {
-    RateLimiter.TokenBucket memory outboundConfig = MockUpgradeableLockReleaseTokenPool(
-      GHO_TOKEN_POOL
-    ).getCurrentOutboundRateLimiterState(remoteChainSelector);
-    RateLimiter.TokenBucket memory inboundConfig = MockUpgradeableLockReleaseTokenPool(
-      GHO_TOKEN_POOL
-    ).getCurrentInboundRateLimiterState(remoteChainSelector);
-
-    assertTrue(outboundConfig.isEnabled);
-    assertGt(outboundConfig.capacity, 0);
-    assertGt(outboundConfig.rate, 0);
-
-    assertTrue(inboundConfig.isEnabled);
-    assertGt(inboundConfig.capacity, 0);
-    assertGt(inboundConfig.rate, 0);
-
-    RateLimiter.Config memory disableLimitConfig = RateLimiter.Config({
-      isEnabled: false,
-      capacity: 0,
-      rate: 0
-    });
-
-    // disable only outbound config
+  function _updateBridgeLimit(uint256 newBridgeLimit) internal {
     vm.prank(RISK_COUNCIL);
-    GHO_CCIP_STEWARD.updateRateLimit(
-      remoteChainSelector,
-      disableLimitConfig.isEnabled,
-      disableLimitConfig.capacity,
-      disableLimitConfig.rate,
-      // preserve inboundConfig
-      inboundConfig.isEnabled,
-      inboundConfig.capacity,
-      inboundConfig.rate
-    );
-
-    RateLimiter.TokenBucket memory outboundConfigNew = MockUpgradeableLockReleaseTokenPool(
-      GHO_TOKEN_POOL
-    ).getCurrentOutboundRateLimiterState(remoteChainSelector);
-    RateLimiter.TokenBucket memory inboundConfigNew = MockUpgradeableLockReleaseTokenPool(
-      GHO_TOKEN_POOL
-    ).getCurrentInboundRateLimiterState(remoteChainSelector);
-
-    assertFalse(outboundConfigNew.isEnabled);
-    assertEq(outboundConfigNew.capacity, 0);
-    assertEq(outboundConfigNew.rate, 0);
-
-    assertTrue(inboundConfigNew.isEnabled);
-    assertEq(inboundConfigNew.capacity, inboundConfig.capacity);
-    assertEq(inboundConfigNew.rate, inboundConfig.rate);
+    GHO_CCIP_STEWARD.updateBridgeLimit(newBridgeLimit);
   }
 
-  function testRevertUpdateRateLimitRateGreaterThanCapacity() public {
-    RateLimiter.Config memory invalidConfig = RateLimiter.Config({
-      isEnabled: true,
-      capacity: 10,
-      rate: 100
-    });
+  function _updateRateLimit(
+    uint64 lane,
+    IGhoCcipSteward.RateLimit memory outbound,
+    IGhoCcipSteward.RateLimit memory inbound
+  ) internal {
     vm.prank(RISK_COUNCIL);
-    vm.expectRevert();
-    GHO_CCIP_STEWARD.updateRateLimit(
-      remoteChainSelector,
-      invalidConfig.isEnabled,
-      invalidConfig.capacity,
-      invalidConfig.rate,
-      rateLimitConfig.isEnabled,
-      rateLimitConfig.capacity,
-      rateLimitConfig.rate
-    );
+    GHO_CCIP_STEWARD.updateRateLimit(lane, outbound, inbound);
   }
 
-  function testUpdateRateLimitFuzz(
-    uint128 outboundCapacity,
-    uint128 outboundRate,
-    uint128 inboundCapacity,
-    uint128 inboundRate
-  ) public {
-    RateLimiter.TokenBucket memory currentOutboundConfig = MockUpgradeableLockReleaseTokenPool(
-      GHO_TOKEN_POOL
-    ).getCurrentOutboundRateLimiterState(remoteChainSelector);
-    RateLimiter.TokenBucket memory currentInboundConfig = MockUpgradeableLockReleaseTokenPool(
-      GHO_TOKEN_POOL
-    ).getCurrentInboundRateLimiterState(remoteChainSelector);
+  function _assertLane(
+    uint64 lane,
+    IGhoCcipSteward.RateLimit memory outbound,
+    IGhoCcipSteward.RateLimit memory inbound
+  ) internal view {
+    RateLimiter.TokenBucket memory current = GHO_TOKEN_POOL.getCurrentOutboundRateLimiterState(
+      lane
+    );
+    assertTrue(current.isEnabled);
+    assertEq(current.capacity, outbound.capacity);
+    assertEq(current.rate, outbound.rate);
 
-    // Capacity must be strictly greater than rate and nothing can change more than 100%
-    outboundRate = uint128(bound(outboundRate, 1, currentOutboundConfig.rate * 2));
-    outboundCapacity = uint128(
-      bound(outboundCapacity, outboundRate + 1, currentOutboundConfig.capacity * 2)
-    );
-    inboundRate = uint128(bound(inboundRate, 1, currentInboundConfig.rate * 2));
-    inboundCapacity = uint128(
-      bound(inboundCapacity, inboundRate + 1, currentInboundConfig.capacity * 2)
-    );
-
-    vm.prank(RISK_COUNCIL);
-    GHO_CCIP_STEWARD.updateRateLimit(
-      remoteChainSelector,
-      rateLimitConfig.isEnabled,
-      outboundCapacity,
-      outboundRate,
-      rateLimitConfig.isEnabled,
-      inboundCapacity,
-      inboundRate
-    );
+    current = GHO_TOKEN_POOL.getCurrentInboundRateLimiterState(lane);
+    assertTrue(current.isEnabled);
+    assertEq(current.capacity, inbound.capacity);
+    assertEq(current.rate, inbound.rate);
   }
 
-  function _castTokenBucketToConfig(
-    RateLimiter.TokenBucket memory arg
-  ) private pure returns (RateLimiter.Config memory) {
-    return RateLimiter.Config({isEnabled: arg.isEnabled, capacity: arg.capacity, rate: arg.rate});
+  function _limiterConfig(
+    bool isEnabled,
+    IGhoCcipSteward.RateLimit memory limit
+  ) internal pure returns (RateLimiter.Config memory) {
+    return
+      RateLimiter.Config({
+        isEnabled: isEnabled,
+        capacity: isEnabled ? limit.capacity : 0,
+        rate: isEnabled ? limit.rate : 0
+      });
+  }
+
+  function _limit(
+    uint128 capacity,
+    uint128 rate
+  ) internal pure returns (IGhoCcipSteward.RateLimit memory) {
+    return IGhoCcipSteward.RateLimit({capacity: capacity, rate: rate});
   }
 }

@@ -47,12 +47,20 @@ contract GhoStewardProcedure {
   }
 
   function _deployGhoCcipSteward(
-    address ghoToken,
-    address ghoTokenPool,
+    address admin,
+    address guardian,
     address riskCouncil,
-    bool bridgeLimitEnabled
+    address ghoTokenPool
   ) internal returns (address) {
-    return address(new GhoCcipSteward(ghoToken, ghoTokenPool, riskCouncil, bridgeLimitEnabled));
+    return
+      address(
+        new GhoCcipSteward({
+          admin: admin,
+          guardian: guardian,
+          riskCouncil: riskCouncil,
+          ghoTokenPool: ghoTokenPool
+        })
+      );
   }
 
   function _deployGhoGsmSteward(

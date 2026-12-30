@@ -5,7 +5,9 @@ import {GhoGsmSteward} from 'src/contracts/misc/GhoGsmSteward.sol';
 
 contract GhoGsmSteward_Harness is GhoGsmSteward {
   constructor(
-    address fixedRateStrategyFactory,
-    address riskCouncil
-  ) GhoGsmSteward(fixedRateStrategyFactory, riskCouncil) {}
+    address admin,
+    address guardian,
+    address riskCouncil,
+    address fixedFeeStrategyFactory
+  ) GhoGsmSteward(admin, guardian, riskCouncil, fixedFeeStrategyFactory) {}
 }

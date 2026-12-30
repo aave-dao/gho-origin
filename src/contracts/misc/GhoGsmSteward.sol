@@ -4,63 +4,86 @@ pragma solidity ^0.8.10;
 import {IGsm} from 'src/contracts/facilitators/gsm/interfaces/IGsm.sol';
 import {IGsmFeeStrategy} from 'src/contracts/facilitators/gsm/feeStrategy/interfaces/IGsmFeeStrategy.sol';
 import {IFixedFeeStrategyFactory} from 'src/contracts/facilitators/gsm/feeStrategy/interfaces/IFixedFeeStrategyFactory.sol';
+import {GhoStewardBase} from 'src/contracts/misc/GhoStewardBase.sol';
 import {IGhoGsmSteward} from 'src/contracts/misc/interfaces/IGhoGsmSteward.sol';
-import {RiskCouncilControlled} from 'src/contracts/misc/RiskCouncilControlled.sol';
+import {ParamLimits} from 'src/contracts/misc/libraries/ParamLimits.sol';
 
 /**
  * @title GhoGsmSteward
  * @author Aave Labs
  * @notice Helper contract for managing parameters of the GSM
- * @dev Only the Risk Council is able to action contract's functions, based on specific conditions that have been agreed upon with the community.
+ * @dev Only the Risk Council is able to update the parameters, within the limits set by the admin for each GSM.
  * @dev Requires role GSM_CONFIGURATOR_ROLE on every GSM contract to be managed
  */
-contract GhoGsmSteward is RiskCouncilControlled, IGhoGsmSteward {
-  /// @inheritdoc IGhoGsmSteward
-  uint256 public constant GSM_FEE_RATE_CHANGE_MAX = 0.0050e4; // 0.50%
-
-  /// @inheritdoc IGhoGsmSteward
-  uint256 public constant MINIMUM_DELAY = 1 days;
+contract GhoGsmSteward is GhoStewardBase, IGhoGsmSteward {
+  using ParamLimits for ParamLimits.RelativeLimits;
+  using ParamLimits for ParamLimits.AbsoluteLimits;
 
   /// @inheritdoc IGhoGsmSteward
   address public immutable FIXED_FEE_STRATEGY_FACTORY;
 
-  mapping(address => GsmDebounce) internal _gsmTimelocksByAddress;
-
-  /**
-   * @dev Only methods that are not timelocked can be called if marked by this modifier.
-   */
-  modifier notTimelocked(uint40 timelock) {
-    require(block.timestamp - timelock > MINIMUM_DELAY, 'DEBOUNCE_NOT_RESPECTED');
-    _;
-  }
+  mapping(address gsm => GsmExposureCapState) internal _gsmExposureCapStates;
+  mapping(address gsm => GsmBuySellFeesState) internal _gsmBuySellFeesStates;
 
   /**
    * @dev Constructor
-   * @param fixedFeeStrategyFactory The address of the Fixed Fee Strategy Factory
+   * @param admin The address of the admin, which sets the limits of each GSM
+   * @param guardian The address of the guardian, which can pause and unpause the updates
    * @param riskCouncil The address of the risk council
+   * @param fixedFeeStrategyFactory The address of the Fixed Fee Strategy Factory
    */
   constructor(
-    address fixedFeeStrategyFactory,
-    address riskCouncil
-  ) RiskCouncilControlled(riskCouncil) {
-    require(fixedFeeStrategyFactory != address(0), 'INVALID_FIXED_FEE_STRATEGY_FACTORY');
+    address admin,
+    address guardian,
+    address riskCouncil,
+    address fixedFeeStrategyFactory
+  ) GhoStewardBase(admin, guardian, riskCouncil) {
+    require(fixedFeeStrategyFactory != address(0), ZeroAddress());
 
     FIXED_FEE_STRATEGY_FACTORY = fixedFeeStrategyFactory;
+  }
+
+  /// @inheritdoc IGhoGsmSteward
+  function setGsmExposureCapConfig(
+    address gsm,
+    GsmExposureCapConfig calldata config
+  ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    config.exposureCap.validateLimits();
+
+    _gsmExposureCapStates[gsm].config = config;
+
+    emit GsmExposureCapConfigUpdated(gsm, config);
+  }
+
+  /// @inheritdoc IGhoGsmSteward
+  function setGsmBuySellFeesConfig(
+    address gsm,
+    GsmBuySellFeesConfig calldata config
+  ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    config.buyFee.validateLimits();
+    config.sellFee.validateLimits();
+
+    _gsmBuySellFeesStates[gsm].config = config;
+
+    emit GsmBuySellFeesConfigUpdated(gsm, config);
   }
 
   /// @inheritdoc IGhoGsmSteward
   function updateGsmExposureCap(
     address gsm,
     uint128 newExposureCap
-  ) external onlyRiskCouncil notTimelocked(_gsmTimelocksByAddress[gsm].gsmExposureCapLastUpdated) {
+  ) external onlyRoleWhenNotPaused(RISK_COUNCIL_ROLE) {
     uint128 currentExposureCap = IGsm(gsm).getExposureCap();
-    require(newExposureCap != currentExposureCap, 'NO_CHANGE_IN_EXPOSURE_CAP');
-    require(
-      _isDifferenceLowerThanMax(currentExposureCap, newExposureCap, currentExposureCap),
-      'INVALID_EXPOSURE_CAP_UPDATE'
-    );
+    require(currentExposureCap != 0, UpdateFromZeroNotAllowed());
+    require(newExposureCap != currentExposureCap, NoChange());
 
-    _gsmTimelocksByAddress[gsm].gsmExposureCapLastUpdated = uint40(block.timestamp);
+    GsmExposureCapState storage state = _gsmExposureCapStates[gsm];
+    ParamLimits.validateDelay({lastUpdated: state.lastUpdated, minDelay: state.config.minDelay});
+    state.config.exposureCap.validateUpdate({
+      currentValue: currentExposureCap,
+      newValue: newExposureCap
+    });
+    state.lastUpdated = uint40(block.timestamp);
 
     IGsm(gsm).updateExposureCap(newExposureCap);
   }
@@ -68,58 +91,57 @@ contract GhoGsmSteward is RiskCouncilControlled, IGhoGsmSteward {
   /// @inheritdoc IGhoGsmSteward
   function updateGsmBuySellFees(
     address gsm,
-    uint256 buyFee,
-    uint256 sellFee
-  ) external onlyRiskCouncil notTimelocked(_gsmTimelocksByAddress[gsm].gsmFeeStrategyLastUpdated) {
+    uint256 newBuyFee,
+    uint256 newSellFee
+  ) external onlyRoleWhenNotPaused(RISK_COUNCIL_ROLE) {
     address currentFeeStrategy = IGsm(gsm).getFeeStrategy();
-    require(currentFeeStrategy != address(0), 'FIXED_FEE_STRATEGY_NOT_FOUND');
+    require(currentFeeStrategy != address(0), FeeStrategyNotFound());
 
     uint256 currentBuyFee = IGsmFeeStrategy(currentFeeStrategy).getBuyFee(1e4);
     uint256 currentSellFee = IGsmFeeStrategy(currentFeeStrategy).getSellFee(1e4);
-    require(buyFee != currentBuyFee || sellFee != currentSellFee, 'NO_CHANGE_IN_FEES');
-    require(
-      _isDifferenceLowerThanMax(currentBuyFee, buyFee, GSM_FEE_RATE_CHANGE_MAX),
-      'INVALID_BUY_FEE_UPDATE'
-    );
-    require(
-      _isDifferenceLowerThanMax(currentSellFee, sellFee, GSM_FEE_RATE_CHANGE_MAX),
-      'INVALID_SELL_FEE_UPDATE'
-    );
+    require(newBuyFee != currentBuyFee || newSellFee != currentSellFee, NoChange());
+
+    GsmBuySellFeesState storage state = _gsmBuySellFeesStates[gsm];
+    ParamLimits.validateDelay({lastUpdated: state.lastUpdated, minDelay: state.config.minDelay});
+    if (newBuyFee != currentBuyFee) {
+      state.config.buyFee.validateUpdate({currentValue: currentBuyFee, newValue: newBuyFee});
+    }
+    if (newSellFee != currentSellFee) {
+      state.config.sellFee.validateUpdate({currentValue: currentSellFee, newValue: newSellFee});
+    }
+    state.lastUpdated = uint40(block.timestamp);
 
     IFixedFeeStrategyFactory strategyFactory = IFixedFeeStrategyFactory(FIXED_FEE_STRATEGY_FACTORY);
     uint256[] memory buyFeeList = new uint256[](1);
     uint256[] memory sellFeeList = new uint256[](1);
-    buyFeeList[0] = buyFee;
-    sellFeeList[0] = sellFee;
+    buyFeeList[0] = newBuyFee;
+    sellFeeList[0] = newSellFee;
     address strategy = strategyFactory.createStrategies(buyFeeList, sellFeeList)[0];
-
-    _gsmTimelocksByAddress[gsm].gsmFeeStrategyLastUpdated = uint40(block.timestamp);
 
     IGsm(gsm).updateFeeStrategy(strategy);
   }
 
   /// @inheritdoc IGhoGsmSteward
-  function getGsmTimelocks(address gsm) external view returns (GsmDebounce memory) {
-    return _gsmTimelocksByAddress[gsm];
+  function getGsmExposureCapConfig(
+    address gsm
+  ) external view returns (GsmExposureCapConfig memory) {
+    return _gsmExposureCapStates[gsm].config;
   }
 
   /// @inheritdoc IGhoGsmSteward
-  function RISK_COUNCIL() public view override returns (address) {
-    return _riskCouncil;
+  function getGsmBuySellFeesConfig(
+    address gsm
+  ) external view returns (GsmBuySellFeesConfig memory) {
+    return _gsmBuySellFeesStates[gsm].config;
   }
 
-  /**
-   * @dev Ensures that the change difference is lower than max.
-   * @param from current value
-   * @param to new value
-   * @param max maximum difference between from and to
-   * @return bool true if difference between values lower than max, false otherwise
-   */
-  function _isDifferenceLowerThanMax(
-    uint256 from,
-    uint256 to,
-    uint256 max
-  ) internal pure returns (bool) {
-    return from < to ? to - from <= max : from - to <= max;
+  /// @inheritdoc IGhoGsmSteward
+  function getGsmExposureCapLastUpdated(address gsm) external view returns (uint40) {
+    return _gsmExposureCapStates[gsm].lastUpdated;
+  }
+
+  /// @inheritdoc IGhoGsmSteward
+  function getGsmBuySellFeesLastUpdated(address gsm) external view returns (uint40) {
+    return _gsmBuySellFeesStates[gsm].lastUpdated;
   }
 }

@@ -4,13 +4,49 @@ pragma solidity ^0.8.0;
 import {IERC20} from 'openzeppelin-contracts/contracts/token/ERC20/IERC20.sol';
 import {ICollector} from 'aave-v3-origin/contracts/treasury/ICollector.sol';
 import {IsGho} from '../../sgho/interfaces/IsGho.sol';
+import {ParamLimits} from '../libraries/ParamLimits.sol';
+import {IGhoStewardBase} from './IGhoStewardBase.sol';
 
 /**
  * @title IsGhoSteward Interface
  * @notice Interface for the sGHO steward contract, which manages the `targetRate` and `supplyCap` of the sGHO contract
  * and funds it with GHO from the collector.
  */
-interface IsGhoSteward {
+interface IsGhoSteward is IGhoStewardBase {
+  /// @dev Limits of the target rate, in basis points.
+  struct TargetRateConfig {
+    uint40 minDelay;
+    ParamLimits.AbsoluteLimits targetRate;
+  }
+
+  /// @dev Limits of the supply cap, in whole assets (not scaled by decimals).
+  struct SupplyCapConfig {
+    uint40 minDelay;
+    ParamLimits.RelativeLimits supplyCap;
+  }
+
+  /// @dev Limits of each funding, from any source. Amounts are expressed in asset units.
+  struct FundingConfig {
+    uint40 minDelay;
+    uint128 minAmount;
+    uint128 maxAmount;
+  }
+
+  struct TargetRateState {
+    TargetRateConfig config;
+    uint40 lastUpdated;
+  }
+
+  struct SupplyCapState {
+    SupplyCapConfig config;
+    uint40 lastUpdated;
+  }
+
+  struct FundingState {
+    FundingConfig config;
+    uint40 lastUpdated;
+  }
+
   /**
    * @notice Emitted when a `targetRate` update is scheduled.
    * @param caller Message sender, who initiated the update
@@ -40,17 +76,14 @@ interface IsGhoSteward {
    */
   event SGhoFunded(address indexed caller, address indexed source, uint256 ghoAmount);
 
-  /**
-   * @notice Emitted when the maximum funding amount is updated.
-   * @param caller Message sender, who initiated the update
-   * @param maxFundingAmount New maximum amount of GHO per funding, expressed in asset units
-   */
-  event MaxFundingAmountUpdated(address indexed caller, uint256 maxFundingAmount);
+  /// @notice Emitted when the limits of the target rate are updated.
+  event TargetRateConfigUpdated(TargetRateConfig config);
 
-  /**
-   * @notice Thrown when a zero address is provided.
-   */
-  error ZeroAddress();
+  /// @notice Emitted when the limits of the supply cap are updated.
+  event SupplyCapConfigUpdated(SupplyCapConfig config);
+
+  /// @notice Emitted when the limits of the fundings are updated.
+  event FundingConfigUpdated(FundingConfig config);
 
   /**
    * @notice Thrown when the funding amount is zero.
@@ -58,25 +91,9 @@ interface IsGhoSteward {
   error InvalidAmount();
 
   /**
-   * @notice Thrown when an update is made before its minimum delay has passed since the last one.
-   */
-  error DebounceNotRespected();
-
-  /**
    * @notice Thrown when a target rate update is scheduled less than `MINIMUM_RATE_DELAY` ahead.
    */
   error EffectiveTimestampTooSoon();
-
-  /**
-   * @notice Thrown when an update exceeds its maximum allowed change.
-   */
-  error UpdateNotInRange();
-
-  /**
-   * @notice Thrown when the funding amount exceeds the maximum funding amount.
-   * @param maxFundingAmount The maximum amount of GHO per funding, expressed in asset units
-   */
-  error FundingAmountExceeded(uint256 maxFundingAmount);
 
   /**
    * @notice Thrown when the aToken or vault does not redeem for GHO, or is `sGHO` itself.
@@ -94,54 +111,37 @@ interface IsGhoSteward {
   error FundingSourceOverdrawn();
 
   /**
-   * @notice Thrown when the maximum funding amount is already set to the given value.
-   */
-  error MaxFundingAmountUnchanged();
-
-  /**
-   * @notice Thrown when the given target rate is already the current target rate.
-   */
-  error RateUnchanged();
-
-  /**
-   * @notice Thrown when the supply cap is already set to the given value.
-   */
-  error SupplyCapUnchanged();
-
-  /**
-   * @notice Updates `targetRate` on `sGHO`, effective at `effectiveAt`.
-   * @dev Only callable by `RATE_MANAGER_ROLE`.
-   * @dev Reverts with `RateUnchanged` if `targetRate` is already the current target rate.
+   * @notice Updates `targetRate` on `sGHO`, effective at `effectiveAt`, within its limits.
+   * @dev Only callable by `RISK_COUNCIL_ROLE`, when not paused.
+   * @dev Reverts with `NoChange` if `newTargetRate` is already the current target rate.
    * @dev Reverts with `EffectiveTimestampTooSoon` if `effectiveAt` is less than `MINIMUM_RATE_DELAY` ahead.
    * @dev Overwrites a scheduled update that is not yet effective.
-   * @param targetRate New annual rate, in basis points
+   * @dev The maximum change is measured from the current target rate, not from the scheduled one.
+   * @param newTargetRate New annual rate, in basis points
    * @param effectiveAt Timestamp at which the rate takes effect
    */
-  function setTargetRate(uint16 targetRate, uint40 effectiveAt) external;
+  function updateTargetRate(uint16 newTargetRate, uint40 effectiveAt) external;
 
   /**
    * @notice Cancels the scheduled `targetRate` update on `sGHO`.
-   * @dev Only callable by `RATE_MANAGER_ROLE`.
+   * @dev Only callable by `RISK_COUNCIL_ROLE`, even when paused.
    * @dev Reverts if no update is scheduled or it is already effective.
    */
   function cancelTargetRate() external;
 
   /**
-   * @notice Updates `supplyCap` on `sGHO`.
-   * @dev Only callable by `SUPPLY_CAP_MANAGER_ROLE`.
-   * @dev Reverts with `SupplyCapUnchanged` if the supply cap is already set to the given value.
-   * @dev Reverts with `DebounceNotRespected` if called within `MINIMUM_SUPPLY_CAP_DELAY` of the last supply cap update.
-   * @dev Reverts with `UpdateNotInRange` if the change exceeds `MAX_SUPPLY_CAP_PERCENT_CHANGE` of the current supply cap.
-   * @param supplyCap_ New `supplyCap` to set, in whole assets (not scaled by decimals).
+   * @notice Updates `supplyCap` on `sGHO`, within its limits.
+   * @dev Only callable by `RISK_COUNCIL_ROLE`, when not paused.
+   * @dev Reverts with `NoChange` if the supply cap is already set to the given value.
+   * @dev Reverts with `UpdateFromZeroNotAllowed` if the current supply cap is 0.
+   * @param newSupplyCap New `supplyCap` to set, in whole assets (not scaled by decimals).
    */
-  function setSupplyCap(uint256 supplyCap_) external;
+  function updateSupplyCap(uint256 newSupplyCap) external;
 
   /**
-   * @notice Sends GHO held by the collector to `sGHO`.
-   * @dev Only callable by `FUNDING_MANAGER_ROLE`.
+   * @notice Sends GHO held by the collector to `sGHO`, within the limits of the fundings.
+   * @dev Only callable by `FUNDING_MANAGER_ROLE`, when not paused.
    * @dev This contract needs `FUNDS_ADMIN_ROLE` on the collector.
-   * @dev Reverts with `DebounceNotRespected` if called within `MINIMUM_FUNDING_DELAY` of the last funding.
-   * @dev Reverts with `FundingAmountExceeded` if `ghoAmount` exceeds the maximum funding amount.
    * @param ghoAmount Amount of GHO to send, expressed in asset units
    */
   function fundSGho(uint256 ghoAmount) external;
@@ -167,27 +167,44 @@ interface IsGhoSteward {
   function fundSGhoFromVault(address vault, uint256 ghoAmount) external;
 
   /**
-   * @notice Updates the maximum amount of GHO per funding.
+   * @notice Sets the limits of the target rate.
    * @dev Only callable by `DEFAULT_ADMIN_ROLE`.
-   * @dev Reverts with `MaxFundingAmountUnchanged` if the value is already set.
-   * @param maxFundingAmount New maximum amount of GHO per funding, expressed in asset units
    */
-  function setMaxFundingAmount(uint256 maxFundingAmount) external;
+  function setTargetRateConfig(TargetRateConfig calldata config) external;
 
   /**
-   * @notice Returns the maximum amount of GHO per funding, expressed in asset units.
+   * @notice Sets the limits of the supply cap.
+   * @dev Only callable by `DEFAULT_ADMIN_ROLE`.
    */
-  function getMaxFundingAmount() external view returns (uint256);
+  function setSupplyCapConfig(SupplyCapConfig calldata config) external;
 
   /**
-   * @notice Returns the timestamp of the last funding.
+   * @notice Sets the limits of the fundings.
+   * @dev Only callable by `DEFAULT_ADMIN_ROLE`.
    */
-  function getLastFundingTimestamp() external view returns (uint256);
+  function setFundingConfig(FundingConfig calldata config) external;
+
+  /// @notice Returns the limits of the target rate.
+  function getTargetRateConfig() external view returns (TargetRateConfig memory);
+
+  /// @notice Returns the limits of the supply cap.
+  function getSupplyCapConfig() external view returns (SupplyCapConfig memory);
+
+  /// @notice Returns the limits of the fundings.
+  function getFundingConfig() external view returns (FundingConfig memory);
+
+  /// @notice Returns the timestamp of the last target rate update.
+  function getTargetRateLastUpdated() external view returns (uint40);
 
   /**
    * @notice Returns the timestamp of the last supply cap update.
    */
-  function getLastSupplyCapUpdateTimestamp() external view returns (uint256);
+  function getSupplyCapLastUpdated() external view returns (uint40);
+
+  /**
+   * @notice Returns the timestamp of the last funding.
+   */
+  function getFundingLastUpdated() external view returns (uint40);
 
   /**
    * @notice Returns the collector funding `sGHO`.
@@ -205,37 +222,12 @@ interface IsGhoSteward {
   function GHO() external view returns (IERC20);
 
   /**
-   * @notice Returns the identifier of the role that can update the `targetRate`.
-   */
-  function RATE_MANAGER_ROLE() external view returns (bytes32);
-
-  /**
-   * @notice Returns the identifier of the role that can update the `supplyCap`.
-   */
-  function SUPPLY_CAP_MANAGER_ROLE() external view returns (bytes32);
-
-  /**
    * @notice Returns the identifier of the role that can fund `sGHO` from the collector.
    */
   function FUNDING_MANAGER_ROLE() external view returns (bytes32);
 
   /**
-   * @notice Returns the minimum delay between two fundings, in seconds.
-   */
-  function MINIMUM_FUNDING_DELAY() external view returns (uint256);
-
-  /**
    * @notice Returns the minimum delay between scheduling a target rate update and its effective timestamp, in seconds.
    */
   function MINIMUM_RATE_DELAY() external view returns (uint256);
-
-  /**
-   * @notice Returns the minimum delay between two supply cap updates, in seconds.
-   */
-  function MINIMUM_SUPPLY_CAP_DELAY() external view returns (uint256);
-
-  /**
-   * @notice Returns the maximum supply cap change per update, relative to the current supply cap, in basis points.
-   */
-  function MAX_SUPPLY_CAP_PERCENT_CHANGE() external view returns (uint256);
 }

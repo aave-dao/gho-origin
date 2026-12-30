@@ -2,74 +2,84 @@
 pragma solidity ^0.8.10;
 
 import {IUpgradeableLockReleaseTokenPool, RateLimiter} from 'src/contracts/dependencies/ccip/Ccip.sol';
+import {GhoStewardBase} from 'src/contracts/misc/GhoStewardBase.sol';
 import {IGhoCcipSteward} from 'src/contracts/misc/interfaces/IGhoCcipSteward.sol';
-import {RiskCouncilControlled} from 'src/contracts/misc/RiskCouncilControlled.sol';
+import {ParamLimits} from 'src/contracts/misc/libraries/ParamLimits.sol';
 
 /**
  * @title GhoCcipSteward
  * @author Aave Labs
  * @notice Helper contract for managing parameters of the CCIP token pools
- * @dev Only the Risk Council is able to action contract's functions, based on specific conditions that have been agreed upon with the community.
+ * @dev Only the Risk Council is able to update the parameters, within the limits set by the admin.
  * @dev Requires roles RateLimitAdmin and BridgeLimitAdmin (if on Ethereum) on GhoTokenPool
  */
-contract GhoCcipSteward is RiskCouncilControlled, IGhoCcipSteward {
-  /// @inheritdoc IGhoCcipSteward
-  uint256 public constant MINIMUM_DELAY = 1 days;
-
-  /// @inheritdoc IGhoCcipSteward
-  address public immutable GHO_TOKEN;
+contract GhoCcipSteward is GhoStewardBase, IGhoCcipSteward {
+  using ParamLimits for ParamLimits.RelativeLimits;
+  using ParamLimits for ParamLimits.AbsoluteLimits;
 
   /// @inheritdoc IGhoCcipSteward
   address public immutable GHO_TOKEN_POOL;
 
-  /// @inheritdoc IGhoCcipSteward
-  bool public immutable BRIDGE_LIMIT_ENABLED;
-
-  CcipDebounce internal _ccipTimelocks;
-
-  /**
-   * @dev Only methods that are not timelocked can be called if marked by this modifier.
-   */
-  modifier notTimelocked(uint40 timelock) {
-    require(block.timestamp - timelock > MINIMUM_DELAY, 'DEBOUNCE_NOT_RESPECTED');
-    _;
-  }
+  BridgeLimitState internal _bridgeLimitState;
+  mapping(uint64 remoteChainSelector => RateLimitState) internal _rateLimitStates;
 
   /**
    * @dev Constructor
-   * @param ghoToken The address of the GhoToken
-   * @param ghoTokenPool The address of the Gho CCIP Token Pool
+   * @param admin The address of the admin, which sets the limits of the parameters
+   * @param guardian The address of the guardian, which can pause and unpause the updates
    * @param riskCouncil The address of the risk council
-   * @param bridgeLimitEnabled Whether the bridge limit feature is supported in the GhoTokenPool
+   * @param ghoTokenPool The address of the Gho CCIP Token Pool
    */
   constructor(
-    address ghoToken,
-    address ghoTokenPool,
+    address admin,
+    address guardian,
     address riskCouncil,
-    bool bridgeLimitEnabled
-  ) RiskCouncilControlled(riskCouncil) {
-    require(ghoToken != address(0), 'INVALID_GHO_TOKEN');
-    require(ghoTokenPool != address(0), 'INVALID_GHO_TOKEN_POOL');
+    address ghoTokenPool
+  ) GhoStewardBase(admin, guardian, riskCouncil) {
+    require(ghoTokenPool != address(0), ZeroAddress());
 
-    GHO_TOKEN = ghoToken;
     GHO_TOKEN_POOL = ghoTokenPool;
-    BRIDGE_LIMIT_ENABLED = bridgeLimitEnabled;
+  }
+
+  /// @inheritdoc IGhoCcipSteward
+  function setBridgeLimitConfig(
+    BridgeLimitConfig calldata config
+  ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    config.bridgeLimit.validateLimits();
+
+    _bridgeLimitState.config = config;
+
+    emit BridgeLimitConfigUpdated(config);
+  }
+
+  /// @inheritdoc IGhoCcipSteward
+  function setRateLimitConfig(
+    uint64 remoteChainSelector,
+    RateLimitConfig calldata config
+  ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    config.capacity.validateLimits();
+    config.rate.validateLimits();
+
+    _rateLimitStates[remoteChainSelector].config = config;
+
+    emit RateLimitConfigUpdated(remoteChainSelector, config);
   }
 
   /// @inheritdoc IGhoCcipSteward
   function updateBridgeLimit(
     uint256 newBridgeLimit
-  ) external onlyRiskCouncil notTimelocked(_ccipTimelocks.bridgeLimitLastUpdate) {
-    require(BRIDGE_LIMIT_ENABLED, 'BRIDGE_LIMIT_DISABLED');
-
+  ) external onlyRoleWhenNotPaused(RISK_COUNCIL_ROLE) {
     uint256 currentBridgeLimit = IUpgradeableLockReleaseTokenPool(GHO_TOKEN_POOL).getBridgeLimit();
-    require(newBridgeLimit != currentBridgeLimit, 'NO_CHANGE_IN_BRIDGE_LIMIT');
-    require(
-      _isDifferenceLowerThanMax(currentBridgeLimit, newBridgeLimit, currentBridgeLimit),
-      'INVALID_BRIDGE_LIMIT_UPDATE'
-    );
+    require(currentBridgeLimit != 0, UpdateFromZeroNotAllowed());
+    require(newBridgeLimit != currentBridgeLimit, NoChange());
 
-    _ccipTimelocks.bridgeLimitLastUpdate = uint40(block.timestamp);
+    BridgeLimitState storage state = _bridgeLimitState;
+    ParamLimits.validateDelay({lastUpdated: state.lastUpdated, minDelay: state.config.minDelay});
+    state.config.bridgeLimit.validateUpdate({
+      currentValue: currentBridgeLimit,
+      newValue: newBridgeLimit
+    });
+    state.lastUpdated = uint40(block.timestamp);
 
     IUpgradeableLockReleaseTokenPool(GHO_TOKEN_POOL).setBridgeLimit(newBridgeLimit);
   }
@@ -77,80 +87,77 @@ contract GhoCcipSteward is RiskCouncilControlled, IGhoCcipSteward {
   /// @inheritdoc IGhoCcipSteward
   function updateRateLimit(
     uint64 remoteChainSelector,
-    bool outboundEnabled,
-    uint128 outboundCapacity,
-    uint128 outboundRate,
-    bool inboundEnabled,
-    uint128 inboundCapacity,
-    uint128 inboundRate
-  ) external onlyRiskCouncil notTimelocked(_ccipTimelocks.rateLimitLastUpdate) {
-    RateLimiter.TokenBucket memory outboundConfig = IUpgradeableLockReleaseTokenPool(GHO_TOKEN_POOL)
-      .getCurrentOutboundRateLimiterState(remoteChainSelector);
-    RateLimiter.TokenBucket memory inboundConfig = IUpgradeableLockReleaseTokenPool(GHO_TOKEN_POOL)
-      .getCurrentInboundRateLimiterState(remoteChainSelector);
-
-    require(
-      outboundEnabled != outboundConfig.isEnabled ||
-        outboundCapacity != outboundConfig.capacity ||
-        outboundRate != outboundConfig.rate ||
-        inboundEnabled != inboundConfig.isEnabled ||
-        inboundCapacity != inboundConfig.capacity ||
-        inboundRate != inboundConfig.rate,
-      'NO_CHANGE_IN_RATE_LIMIT'
+    RateLimit calldata newOutbound,
+    RateLimit calldata newInbound
+  ) external onlyRoleWhenNotPaused(RISK_COUNCIL_ROLE) {
+    IUpgradeableLockReleaseTokenPool pool = IUpgradeableLockReleaseTokenPool(GHO_TOKEN_POOL);
+    RateLimiter.TokenBucket memory currentOutbound = pool.getCurrentOutboundRateLimiterState(
+      remoteChainSelector
+    );
+    RateLimiter.TokenBucket memory currentInbound = pool.getCurrentInboundRateLimiterState(
+      remoteChainSelector
     );
 
     require(
-      _isDifferenceLowerThanMax(outboundConfig.capacity, outboundCapacity, outboundConfig.capacity),
-      'INVALID_RATE_LIMIT_UPDATE'
-    );
-    require(
-      _isDifferenceLowerThanMax(outboundConfig.rate, outboundRate, outboundConfig.rate),
-      'INVALID_RATE_LIMIT_UPDATE'
-    );
-    require(
-      _isDifferenceLowerThanMax(inboundConfig.capacity, inboundCapacity, inboundConfig.capacity),
-      'INVALID_RATE_LIMIT_UPDATE'
-    );
-    require(
-      _isDifferenceLowerThanMax(inboundConfig.rate, inboundRate, inboundConfig.rate),
-      'INVALID_RATE_LIMIT_UPDATE'
+      newOutbound.capacity != currentOutbound.capacity ||
+        newOutbound.rate != currentOutbound.rate ||
+        newInbound.capacity != currentInbound.capacity ||
+        newInbound.rate != currentInbound.rate,
+      NoChange()
     );
 
-    _ccipTimelocks.rateLimitLastUpdate = uint40(block.timestamp);
+    RateLimitState storage state = _rateLimitStates[remoteChainSelector];
+    ParamLimits.validateDelay({lastUpdated: state.lastUpdated, minDelay: state.config.minDelay});
+    _validateRateLimit(state.config, currentOutbound, newOutbound);
+    _validateRateLimit(state.config, currentInbound, newInbound);
+    state.lastUpdated = uint40(block.timestamp);
 
-    IUpgradeableLockReleaseTokenPool(GHO_TOKEN_POOL).setChainRateLimiterConfig(
+    pool.setChainRateLimiterConfig(
       remoteChainSelector,
-      RateLimiter.Config({
-        isEnabled: outboundEnabled,
-        capacity: outboundCapacity,
-        rate: outboundRate
-      }),
-      RateLimiter.Config({isEnabled: inboundEnabled, capacity: inboundCapacity, rate: inboundRate})
+      RateLimiter.Config({isEnabled: true, capacity: newOutbound.capacity, rate: newOutbound.rate}),
+      RateLimiter.Config({isEnabled: true, capacity: newInbound.capacity, rate: newInbound.rate})
     );
   }
 
   /// @inheritdoc IGhoCcipSteward
-  function getCcipTimelocks() external view override returns (CcipDebounce memory) {
-    return _ccipTimelocks;
+  function getBridgeLimitConfig() external view returns (BridgeLimitConfig memory) {
+    return _bridgeLimitState.config;
   }
 
   /// @inheritdoc IGhoCcipSteward
-  function RISK_COUNCIL() external view override returns (address) {
-    return _riskCouncil;
+  function getRateLimitConfig(
+    uint64 remoteChainSelector
+  ) external view returns (RateLimitConfig memory) {
+    return _rateLimitStates[remoteChainSelector].config;
   }
 
-  /**
-   * @dev Ensures that the change difference is lower than max.
-   * @param from current value
-   * @param to new value
-   * @param max maximum difference between from and to
-   * @return bool true if difference between values lower than max, false otherwise
-   */
-  function _isDifferenceLowerThanMax(
-    uint256 from,
-    uint256 to,
-    uint256 max
-  ) internal pure returns (bool) {
-    return from < to ? to - from <= max : from - to <= max;
+  /// @inheritdoc IGhoCcipSteward
+  function getBridgeLimitLastUpdated() external view returns (uint40) {
+    return _bridgeLimitState.lastUpdated;
+  }
+
+  /// @inheritdoc IGhoCcipSteward
+  function getRateLimitLastUpdated(uint64 remoteChainSelector) external view returns (uint40) {
+    return _rateLimitStates[remoteChainSelector].lastUpdated;
+  }
+
+  /// @dev Validates the update of the rate limit of a direction. A value that does not change is not validated
+  function _validateRateLimit(
+    RateLimitConfig storage config,
+    RateLimiter.TokenBucket memory currentRateLimit,
+    RateLimit calldata newRateLimit
+  ) internal view {
+    if (newRateLimit.capacity != currentRateLimit.capacity) {
+      config.capacity.validateUpdate({
+        currentValue: currentRateLimit.capacity,
+        newValue: newRateLimit.capacity
+      });
+    }
+    if (newRateLimit.rate != currentRateLimit.rate) {
+      config.rate.validateUpdate({
+        currentValue: currentRateLimit.rate,
+        newValue: newRateLimit.rate
+      });
+    }
   }
 }

@@ -1,137 +1,116 @@
-//using FixedRateStrategyFactory as FAC;
+// A bucket capacity update respects the delay, maximum change and range set for the facilitator, and is recorded.
+// Each entrypoint other than role management reverts for a sender without its role.
+// The council cannot update while the steward is paused.
+// Only the council update moves the timestamp, and only the admin setter moves the config.
+// A stored config never has its minimum value above its maximum value.
 
-
-/*===========================================================================
-  This is a specification file for the contract GhoStewardV2.
-  The rules were written base on the following:
-  https://github.com/aave/gho-core/pull/388
-
-  We check the following aspects:
-  - Limitations due to timelocks.
-  - For the relevant functions, only authorized sender can call them.
-  - When setting new parameters they are in the correct range.
-  - The new parameters are indeed set.
-  =============================================================================*/
+import "shared/stewardBase.spec";
 
 methods {
-    function _.getPool() external => NONDET;
-    function _.getConfiguration(address) external => NONDET;
-    function _.getPoolConfigurator() external => NONDET;
+    function getFacilitatorBucketCapacityConfig(address) external returns (IGhoBucketSteward.FacilitatorBucketCapacityConfig) envfree;
+    function getFacilitatorBucketCapacityLastUpdated(address) external returns (uint40) envfree;
 
     function _.getFacilitatorBucket(address facilitator) external =>
-      get_BUCKET_CAPACITY_cvl() expect (uint256,uint256);
-    function _.setFacilitatorBucketCapacity(address,uint128 newBucketCapacity) external =>
-      set_BUCKET_CAPACITY_cvl(newBucketCapacity) expect void;
-
-    function owner() external returns (address) envfree;
-    function getFacilitatorBucketCapacityTimelock(address) external returns (uint40) envfree;
-    function MINIMUM_DELAY() external returns uint256 envfree;
-    function RISK_COUNCIL() external returns address envfree;
+        getBucket(facilitator) expect (uint256, uint256);
+    function _.setFacilitatorBucketCapacity(address facilitator, uint128 newCapacity) external =>
+        setBucketCapacity(facilitator, newCapacity) expect void;
 }
 
+persistent ghost mapping(address => uint256) bucketCapacity;
 
-
-ghost uint128 BUCKET_CAPACITY;
-function get_BUCKET_CAPACITY_cvl() returns (uint256,uint256) {
-  uint256 ret;
-  return (BUCKET_CAPACITY,ret);
-}
-function set_BUCKET_CAPACITY_cvl(uint128 newBucketCapacity) {
-  BUCKET_CAPACITY = newBucketCapacity;
+function getBucket(address facilitator) returns (uint256, uint256) {
+    uint256 bucketLevel;
+    return (bucketCapacity[facilitator], bucketLevel);
 }
 
-
-
-
-/* =================================================================================
-   ================================================================================
-   Part 1: validity of the timelocks
-   =================================================================================
-   ==============================================================================*/
-
-// FUNCTION: updateFacilitatorBucketCapacity
-rule timestamp__updated_only_by_updateFacilitatorBucketCapacity(method f) {
-    env e; calldataarg args;
-    address facilitator;
-
-    uint40 timestamp_before = getFacilitatorBucketCapacityTimelock(facilitator);
-    f(e,args);
-    uint40 timestamp_after = getFacilitatorBucketCapacityTimelock(facilitator);
-
-    assert (timestamp_before != timestamp_after) =>
-        f.selector == sig:updateFacilitatorBucketCapacity(address,uint128).selector;
+function setBucketCapacity(address facilitator, uint128 newCapacity) {
+    bucketCapacity[facilitator] = newCapacity;
 }
 
-rule updateFacilitatorBucketCapacity_update_correctly__timestamp() {
-    env e;  address facilitator;   uint128 newBucketCapacity;
-    updateFacilitatorBucketCapacity(e,facilitator,newBucketCapacity);
-    assert getFacilitatorBucketCapacityTimelock(facilitator) == require_uint40(e.block.timestamp);
+// Any entrypoint not listed here falls back to the admin role, so a new one with another role fails the rule.
+function roleFor(method f) returns bytes32 {
+    if (f.selector == sig:updateFacilitatorBucketCapacity(address,uint128).selector) {
+        return RISK_COUNCIL_ROLE();
+    }
+    if (isPauseManagement(f)) {
+        return PAUSE_GUARDIAN_ROLE();
+    }
+    return DEFAULT_ADMIN_ROLE();
 }
 
-rule updateFacilitatorBucketCapacity_timelock() {
-    env e;  address facilitator;   uint128 newBucketCapacity;
-    uint40 timestamp_before = getFacilitatorBucketCapacityTimelock(facilitator);
-    updateFacilitatorBucketCapacity(e,facilitator, newBucketCapacity);
+/// Each steward entrypoint other than role management reverts for a sender without its role.
+rule onlyRoleHolderCalls(method f, env e, calldataarg args) filtered { f -> !f.isView && !isRoleManagement(f) } {
+    bool authorized = hasRole(roleFor(f), e.msg.sender);
 
-    assert to_mathint(e.block.timestamp) > timestamp_before + MINIMUM_DELAY();
+    f@withrevert(e, args);
+
+    assert !authorized => lastReverted, "a sender without the required role called the steward";
 }
 
+/// The council cannot update a bucket capacity while the steward is paused.
+rule pauseBlocksUpdates(env e, calldataarg args) {
+    bool pausedBefore = paused();
 
+    updateFacilitatorBucketCapacity@withrevert(e, args);
 
-
-
-
-/* =================================================================================
-   ================================================================================
-   Part 2: authorized message sender
-   =================================================================================
-   ==============================================================================*/
-rule only_RISK_COUNCIL_can_call__updateFacilitatorBucketCapacity() {
-    env e;  address facilitator;  uint128 newBucketCapacity;
-
-    updateFacilitatorBucketCapacity(e,facilitator,newBucketCapacity);
-    assert (e.msg.sender==RISK_COUNCIL());
-}
-rule only_owner_can_call__setControlledFacilitator() {
-    env e;
-    address[] facilitatorList;
-    bool approve;
-
-    setControlledFacilitator(e,facilitatorList,approve);
-    assert (e.msg.sender==owner());
+    assert pausedBefore => lastReverted, "a bucket capacity was updated while paused";
 }
 
+/// A bucket capacity update respects the config of the facilitator, never starts from zero, and is recorded.
+rule bucketCapacityUpdateRespectsLimits(env e, address facilitator, uint128 newCapacity) {
+    IGhoBucketSteward.FacilitatorBucketCapacityConfig config = getFacilitatorBucketCapacityConfig(facilitator);
+    uint40 lastUpdatedBefore = getFacilitatorBucketCapacityLastUpdated(facilitator);
+    uint256 capacityBefore = bucketCapacity[facilitator];
 
+    updateFacilitatorBucketCapacity(e, facilitator, newCapacity);
 
-/* =================================================================================
-   ================================================================================
-   Part 3: correctness of the main functions. 
-   We check the validity of the new parameters values, and that are indeed set.
-   =================================================================================
-   ==============================================================================*/
-
-rule updateFacilitatorBucketCapacity__correctness() {
-  env e;  address facilitator; uint128 newBucketCapacity;
-
-  uint256 bucket_capacity_before = BUCKET_CAPACITY;
-  updateFacilitatorBucketCapacity(e,facilitator,newBucketCapacity);
-  assert BUCKET_CAPACITY==newBucketCapacity;
-  
-  assert to_mathint(BUCKET_CAPACITY) <= 2*bucket_capacity_before;
+    assert capacityBefore != 0, "a capacity of zero was updated";
+    assert newCapacity != capacityBefore, "an update without a change succeeded";
+    assert respectsDelay(e, lastUpdatedBefore, config.minDelay), "the delay has not elapsed";
+    assert respectsRelativeLimits(config.bucketCapacity, capacityBefore, newCapacity), "the update is outside the limits";
+    assert bucketCapacity[facilitator] == newCapacity, "the new capacity was not set";
+    assert getFacilitatorBucketCapacityLastUpdated(facilitator) == require_uint40(e.block.timestamp), "the update was not recorded";
 }
 
+/// A bucket capacity update leaves the other facilitators unchanged.
+rule bucketCapacityUpdateIsIsolated(env e, address facilitator, address other, uint128 newCapacity) {
+    uint256 capacityBefore = bucketCapacity[other];
+    uint40 lastUpdatedBefore = getFacilitatorBucketCapacityLastUpdated(other);
 
+    updateFacilitatorBucketCapacity(e, facilitator, newCapacity);
 
+    assert other != facilitator => bucketCapacity[other] == capacityBefore, "another capacity changed";
+    assert other != facilitator => getFacilitatorBucketCapacityLastUpdated(other) == lastUpdatedBefore, "another timestamp changed";
+}
 
+/// Only the council update moves the timestamp of a facilitator.
+rule lastUpdatedChangesOnlyByUpdate(method f, env e, calldataarg args, address facilitator) filtered { f -> !f.isView } {
+    uint40 lastUpdatedBefore = getFacilitatorBucketCapacityLastUpdated(facilitator);
 
+    f(e, args);
 
-/* =================================================================================
-   Rule: sanity.
-   Status: PASS.
-   ================================================================================*/
-rule sanity(method f) {
-    env e;
-    calldataarg args;
-    f(e,args);
+    assert getFacilitatorBucketCapacityLastUpdated(facilitator) != lastUpdatedBefore
+        => f.selector == sig:updateFacilitatorBucketCapacity(address,uint128).selector, "another function moved the timestamp";
+}
+
+/// Only the admin setter moves the config of a facilitator.
+rule configChangesOnlyBySetter(method f, env e, calldataarg args, address facilitator) filtered { f -> !f.isView } {
+    IGhoBucketSteward.FacilitatorBucketCapacityConfig configBefore = getFacilitatorBucketCapacityConfig(facilitator);
+
+    f(e, args);
+
+    IGhoBucketSteward.FacilitatorBucketCapacityConfig configAfter = getFacilitatorBucketCapacityConfig(facilitator);
+    assert configBefore.minDelay != configAfter.minDelay
+        || !isSameRelativeLimits(configBefore.bucketCapacity, configAfter.bucketCapacity)
+        => f.selector == sig:setFacilitatorBucketCapacityConfig(address,IGhoBucketSteward.FacilitatorBucketCapacityConfig).selector, "another function moved the config";
+}
+
+/// The minimum value of a config is never above its maximum value.
+invariant configIsValid(address facilitator)
+    getFacilitatorBucketCapacityConfig(facilitator).bucketCapacity.minValue <= getFacilitatorBucketCapacityConfig(facilitator).bucketCapacity.maxValue;
+
+/// Every function has a path that does not revert.
+rule sanity(method f, env e, calldataarg args) {
+    f(e, args);
     satisfy true;
 }

@@ -10,6 +10,7 @@ import {IAccessControl} from 'openzeppelin-contracts/contracts/access/IAccessCon
 import {Math} from 'openzeppelin-contracts/contracts/utils/math/Math.sol';
 import {SafeCast} from 'openzeppelin-contracts/contracts/utils/math/SafeCast.sol';
 import {TransparentUpgradeableProxy} from 'openzeppelin-contracts/contracts/proxy/transparent/TransparentUpgradeableProxy.sol';
+import {Pausable} from 'openzeppelin-contracts/contracts/utils/Pausable.sol';
 import {IRescuableBase} from 'solidity-utils/contracts/utils/interfaces/IRescuableBase.sol';
 import {ICollector} from 'aave-v3-origin/contracts/treasury/ICollector.sol';
 import {IPool} from 'aave-v3-origin/contracts/interfaces/IPool.sol';
@@ -18,6 +19,7 @@ import {WadRayMath} from 'aave-v3-origin/contracts/protocol/libraries/math/WadRa
 
 import {sGho} from 'src/contracts/sgho/sGho.sol';
 import {sGhoInstance} from 'src/contracts/sgho/instances/sGhoInstance.sol';
+import {ParamLimits} from 'src/contracts/misc/libraries/ParamLimits.sol';
 import {sGhoSteward, IsGhoSteward} from 'src/contracts/misc/sGhoSteward.sol';
 import {AaveV3StataEnvironment} from '../../helpers/AaveV3StataEnvironment.sol';
 import {MockERC4626} from '../../mocks/MockERC4626.sol';
@@ -158,7 +160,7 @@ contract OverBurningVault is MockERC4626 {
 contract TestSGhoStewardFunding is Test {
   using SafeCast for uint256;
 
-  uint256 internal constant MAX_FUNDING_AMOUNT = 100_000 ether;
+  uint128 internal constant MAX_FUNDING_AMOUNT = 100_000 ether;
   uint16 internal constant SGHO_RATE = 10_00;
   uint256 internal constant DEPOSIT = 1_000 ether;
   uint256 internal constant COLLECTOR_FUNDS = 1_000 ether;
@@ -180,6 +182,7 @@ contract TestSGhoStewardFunding is Test {
   IERC20 internal OVER_BURNING_A_GHO;
 
   address internal governance = makeAddr('governance');
+  address internal guardian = makeAddr('guardian');
   address internal riskCouncil = makeAddr('riskCouncil');
   address internal user = makeAddr('user');
 
@@ -224,15 +227,15 @@ contract TestSGhoStewardFunding is Test {
     );
 
     STEWARD = new sGhoSteward({
-      owner: governance,
+      admin: governance,
+      guardian: guardian,
+      riskCouncil: riskCouncil,
       sGho: address(SGHO),
-      collector: COLLECTOR,
-      maxFundingAmount: MAX_FUNDING_AMOUNT
+      collector: COLLECTOR
     });
     AAVE.grantFundsAdmin(address(STEWARD));
     vm.startPrank(governance);
-    STEWARD.grantRole(STEWARD.RATE_MANAGER_ROLE(), riskCouncil);
-    STEWARD.grantRole(STEWARD.SUPPLY_CAP_MANAGER_ROLE(), riskCouncil);
+    STEWARD.setFundingConfig(_fundingConfig(0, MAX_FUNDING_AMOUNT));
     STEWARD.grantRole(STEWARD.FUNDING_MANAGER_ROLE(), riskCouncil);
     vm.stopPrank();
 
@@ -503,16 +506,20 @@ contract TestSGhoStewardFunding is Test {
     _fundAndAssert(address(GHO), 1 ether);
   }
 
-  function test_revert_fund_aboveMaxFundingAmount() external {
+  function test_revert_fund_notInRange() external {
     vm.prank(governance);
-    STEWARD.setMaxFundingAmount(1 ether);
+    STEWARD.setFundingConfig(_fundingConfig(1 ether, 2 ether));
 
-    vm.expectRevert(abi.encodeWithSelector(IsGhoSteward.FundingAmountExceeded.selector, 1 ether));
+    vm.expectRevert(ParamLimits.ValueNotInRange.selector);
     vm.prank(riskCouncil);
-    STEWARD.fundSGho(1 ether + 1);
+    STEWARD.fundSGho(1 ether - 1);
+
+    vm.expectRevert(ParamLimits.ValueNotInRange.selector);
+    vm.prank(riskCouncil);
+    STEWARD.fundSGho(2 ether + 1);
 
     vm.prank(riskCouncil);
-    STEWARD.fundSGho(1 ether);
+    STEWARD.fundSGho(2 ether);
   }
 
   function test_revert_fund_zeroAmount() external {
@@ -521,20 +528,20 @@ contract TestSGhoStewardFunding is Test {
     STEWARD.fundSGho(0);
   }
 
-  /// @dev A funding is allowed again exactly `MINIMUM_FUNDING_DELAY` after the last one, from any source
+  /// @dev A funding is allowed again exactly the minimum delay after the last one, from any source
   function test_revert_fund_debounce() external {
     vm.prank(riskCouncil);
     STEWARD.fundSGho(1 ether);
 
     vm.warp(block.timestamp + 1 days - 1);
-    vm.expectRevert(IsGhoSteward.DebounceNotRespected.selector);
+    vm.expectRevert(ParamLimits.DebounceNotRespected.selector);
     vm.prank(riskCouncil);
     STEWARD.fundSGhoFromAToken(A_GHO, 1 ether);
 
     vm.warp(block.timestamp + 1);
     vm.prank(riskCouncil);
     STEWARD.fundSGhoFromAToken(A_GHO, 1 ether);
-    assertEq(STEWARD.getLastFundingTimestamp(), block.timestamp, 'last funding');
+    assertEq(STEWARD.getFundingLastUpdated(), block.timestamp, 'last funding');
   }
 
   // ========================================
@@ -617,60 +624,85 @@ contract TestSGhoStewardFunding is Test {
 
   function test_revert_fund_stewardNotFundsAdmin() external {
     sGhoSteward steward = new sGhoSteward({
-      owner: governance,
+      admin: governance,
+      guardian: guardian,
+      riskCouncil: riskCouncil,
       sGho: address(SGHO),
-      collector: COLLECTOR,
-      maxFundingAmount: MAX_FUNDING_AMOUNT
+      collector: COLLECTOR
     });
     bytes32 fundingManagerRole = steward.FUNDING_MANAGER_ROLE();
-    vm.prank(governance);
+    vm.startPrank(governance);
+    steward.setFundingConfig(_fundingConfig(0, MAX_FUNDING_AMOUNT));
     steward.grantRole(fundingManagerRole, riskCouncil);
+    vm.stopPrank();
 
     vm.expectRevert(ICollector.OnlyFundsAdmin.selector);
     vm.prank(riskCouncil);
     steward.fundSGho(1 ether);
   }
 
+  function test_revert_fund_paused() external {
+    vm.prank(guardian);
+    STEWARD.pause();
+
+    vm.startPrank(riskCouncil);
+    vm.expectRevert(Pausable.EnforcedPause.selector);
+    STEWARD.fundSGho(1 ether);
+    vm.expectRevert(Pausable.EnforcedPause.selector);
+    STEWARD.fundSGhoFromAToken(A_GHO, 1 ether);
+    vm.expectRevert(Pausable.EnforcedPause.selector);
+    STEWARD.fundSGhoFromVault(address(STATA_GHO), 1 ether);
+    vm.stopPrank();
+  }
+
   // ========================================
-  // MAX FUNDING AMOUNT
+  // FUNDING LIMITS
   // ========================================
 
-  function test_setMaxFundingAmount() external {
+  function test_setFundingConfig() external {
+    IsGhoSteward.FundingConfig memory config = _fundingConfig(1 ether, 50_000 ether);
     vm.expectEmit(address(STEWARD));
-    emit IsGhoSteward.MaxFundingAmountUpdated(governance, 50_000 ether);
+    emit IsGhoSteward.FundingConfigUpdated(config);
     vm.prank(governance);
-    STEWARD.setMaxFundingAmount(50_000 ether);
+    STEWARD.setFundingConfig(config);
 
-    assertEq(STEWARD.getMaxFundingAmount(), 50_000 ether, 'max funding amount');
+    assertEq(abi.encode(STEWARD.getFundingConfig()), abi.encode(config), 'funding config');
+  }
+
+  function test_setFundingConfig_keepsDelay() external {
+    vm.prank(riskCouncil);
+    STEWARD.fundSGho(1 ether);
+    vm.prank(governance);
+    STEWARD.setFundingConfig(_fundingConfig(0, MAX_FUNDING_AMOUNT));
+
+    assertEq(STEWARD.getFundingLastUpdated(), vm.getBlockTimestamp(), 'last funding');
+    vm.expectRevert(ParamLimits.DebounceNotRespected.selector);
+    vm.prank(riskCouncil);
+    STEWARD.fundSGho(1 ether);
   }
 
   /// @dev A zero cap blocks every funding
-  function test_setMaxFundingAmount_zero() external {
-    vm.expectEmit(address(STEWARD));
-    emit IsGhoSteward.MaxFundingAmountUpdated(governance, 0);
+  function test_setFundingConfig_zero() external {
     vm.prank(governance);
-    STEWARD.setMaxFundingAmount(0);
+    STEWARD.setFundingConfig(_fundingConfig(0, 0));
 
-    assertEq(STEWARD.getMaxFundingAmount(), 0, 'max funding amount');
-
-    bytes memory error = abi.encodeWithSelector(IsGhoSteward.FundingAmountExceeded.selector, 0);
     vm.startPrank(riskCouncil);
-    vm.expectRevert(error);
+    vm.expectRevert(ParamLimits.ValueNotInRange.selector);
     STEWARD.fundSGho(1);
-    vm.expectRevert(error);
+    vm.expectRevert(ParamLimits.ValueNotInRange.selector);
     STEWARD.fundSGhoFromAToken(A_GHO, 1);
-    vm.expectRevert(error);
+    vm.expectRevert(ParamLimits.ValueNotInRange.selector);
     STEWARD.fundSGhoFromVault(address(STATA_GHO), 1);
     vm.stopPrank();
   }
 
-  function test_revert_setMaxFundingAmount_unchanged() external {
-    vm.expectRevert(IsGhoSteward.MaxFundingAmountUnchanged.selector);
+  function test_revert_setFundingConfig_minAboveMax() external {
+    vm.expectRevert(ParamLimits.InvalidLimits.selector);
     vm.prank(governance);
-    STEWARD.setMaxFundingAmount(MAX_FUNDING_AMOUNT);
+    STEWARD.setFundingConfig(_fundingConfig(2, 1));
   }
 
-  function test_revert_setMaxFundingAmount_notAdmin() external {
+  function test_revert_setFundingConfig_notAdmin() external {
     vm.expectRevert(
       abi.encodeWithSelector(
         IAccessControl.AccessControlUnauthorizedAccount.selector,
@@ -679,7 +711,7 @@ contract TestSGhoStewardFunding is Test {
       )
     );
     vm.prank(riskCouncil);
-    STEWARD.setMaxFundingAmount(50_000 ether);
+    STEWARD.setFundingConfig(_fundingConfig(0, 50_000 ether));
   }
 
   // ========================================
@@ -832,6 +864,14 @@ contract TestSGhoStewardFunding is Test {
   // HELPERS
   // ========================================
 
+  function _fundingConfig(
+    uint128 minAmount,
+    uint128 maxAmount
+  ) internal pure returns (IsGhoSteward.FundingConfig memory) {
+    return
+      IsGhoSteward.FundingConfig({minDelay: 1 days, minAmount: minAmount, maxAmount: maxAmount});
+  }
+
   /// @dev Funds `amount` from `source` and checks sGHO received exactly that, the steward's
   /// balances did not move, and the funding is recorded
   function _fundAndAssert(address source, uint256 amount) internal {
@@ -853,8 +893,8 @@ contract TestSGhoStewardFunding is Test {
     assertEq(GHO.balanceOf(address(SGHO)) - sGhoBefore, amount, 'sGHO GHO');
     assertEq(GHO.balanceOf(address(STEWARD)), stewardGhoBefore, 'steward GHO');
     assertEq(IERC20(source).balanceOf(address(STEWARD)), stewardSourceBefore, 'steward source');
-    assertEq(STEWARD.getLastFundingTimestamp(), block.timestamp, 'last funding');
-    assertEq(STEWARD.getLastSupplyCapUpdateTimestamp(), 0, 'last supply cap update');
+    assertEq(STEWARD.getFundingLastUpdated(), block.timestamp, 'last funding');
+    assertEq(STEWARD.getSupplyCapLastUpdated(), 0, 'last supply cap update');
   }
 
   /// @dev Borrows half the GHO reserve against USDX and lets interest accrue, so the aToken index grows

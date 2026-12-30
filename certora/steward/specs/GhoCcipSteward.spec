@@ -1,214 +1,205 @@
-//using FixedFeeStrategyFactory as FAC;
+// A bridge limit update respects the delay, maximum change and range of its config, and is recorded.
+// A rate limit update respects the delay, and the limits of each value that changes, enables both directions, and is recorded.
+// Each entrypoint other than role management reverts for a sender without its role.
+// The council cannot update while the steward is paused.
+// Only the council updates move the timestamps, and only the admin setters move the configs.
+// A stored config never has its minimum value above its maximum value.
 
-
-/*===========================================================================
-  This is a specification file for the contract GhoStewardV2.
-  The rules were written base on the following:
-  https://github.com/aave/gho-core/pull/388
-
-  We check the following aspects:
-  - Limitations due to timelocks.
-  - For the relevant functions, only authorized sender can call them.
-  - When setting new parameters they are in the correct range.
-  - The new parameters are indeed set.
-  =============================================================================*/
+import "shared/stewardBase.spec";
 
 methods {
-    function _.getPool() external => NONDET;
-    function _.getConfiguration(address) external => NONDET;
-    function _.getPoolConfigurator() external => NONDET;
+    function getBridgeLimitConfig() external returns (IGhoCcipSteward.BridgeLimitConfig) envfree;
+    function getBridgeLimitLastUpdated() external returns (uint40) envfree;
+    function getRateLimitConfig(uint64) external returns (IGhoCcipSteward.RateLimitConfig) envfree;
+    function getRateLimitLastUpdated(uint64) external returns (uint40) envfree;
 
+    function _.getBridgeLimit() external => bridgeLimit expect uint256;
+    function _.setBridgeLimit(uint256 newBridgeLimit) external => setBridgeLimit(newBridgeLimit) expect void;
 
-    function _.getCurrentOutboundRateLimiterState(uint64 remoteCS) external
-      => OutboundRate(remoteCS) expect RateLimiter.TokenBucket;
-    
-    function _.getCurrentInboundRateLimiterState(uint64 remoteCS) external
-      => InboundRate(remoteCS) expect RateLimiter.TokenBucket;
-
-    function _.setChainRateLimiterConfig(uint64,RateLimiter.Config,RateLimiter.Config)
-      external => NONDET;
-
-    function getCcipTimelocks() external returns (IGhoCcipSteward.CcipDebounce) envfree;
-    function MINIMUM_DELAY() external returns uint256 envfree;
-    function RISK_COUNCIL() external returns address envfree;
+    function _.getCurrentOutboundRateLimiterState(uint64 chain) external =>
+        getOutbound(chain) expect RateLimiter.TokenBucket;
+    function _.getCurrentInboundRateLimiterState(uint64 chain) external =>
+        getInbound(chain) expect RateLimiter.TokenBucket;
+    function _.setChainRateLimiterConfig(
+        uint64 chain,
+        RateLimiter.Config outbound,
+        RateLimiter.Config inbound
+    ) external => setRateLimits(chain, outbound, inbound) expect void;
 }
 
+persistent ghost uint256 bridgeLimit;
 
-ghost uint128 CAPACITY_OUT;
-ghost uint128 RATE_OUT;
-function OutboundRate(uint64 remoteCS) returns RateLimiter.TokenBucket {
-  RateLimiter.TokenBucket ret;
-  
-  require ret.capacity == CAPACITY_OUT;
-  require ret.rate == RATE_OUT;
+persistent ghost mapping(uint64 => bool) outboundEnabled;
+persistent ghost mapping(uint64 => uint128) outboundCapacity;
+persistent ghost mapping(uint64 => uint128) outboundRate;
+persistent ghost mapping(uint64 => bool) inboundEnabled;
+persistent ghost mapping(uint64 => uint128) inboundCapacity;
+persistent ghost mapping(uint64 => uint128) inboundRate;
 
-  return ret;
+function setBridgeLimit(uint256 newBridgeLimit) {
+    bridgeLimit = newBridgeLimit;
 }
 
-ghost uint128 CAPACITY_IN;
-ghost uint128 RATE_IN;
-function InboundRate(uint64 remoteCS) returns RateLimiter.TokenBucket {
-  RateLimiter.TokenBucket ret;
-  
-  require ret.capacity == CAPACITY_IN;
-  require ret.rate == RATE_IN;
-
-  return ret;
+function getOutbound(uint64 chain) returns RateLimiter.TokenBucket {
+    RateLimiter.TokenBucket bucket;
+    require bucket.isEnabled == outboundEnabled[chain], "Read the outbound state of the lane";
+    require bucket.capacity == outboundCapacity[chain], "Read the outbound capacity of the lane";
+    require bucket.rate == outboundRate[chain], "Read the outbound rate of the lane";
+    return bucket;
 }
 
-
-
-
-
-ghost uint128 BUY_FEE {
-    axiom 1==1;
-}
-function get_BUY_FEE_cvl() returns uint128 {
-    return BUY_FEE;
-}
-ghost uint128 SELL_FEE {
-    axiom 1==1;
-}
-function get_SELL_FEE_cvl() returns uint128 {
-    return SELL_FEE;
-}
-ghost address FEE_STRATEGY {
-    axiom 1==1;
-}
-function set_FEE_STRATEGY(address strategy) {
-    FEE_STRATEGY = strategy;
+function getInbound(uint64 chain) returns RateLimiter.TokenBucket {
+    RateLimiter.TokenBucket bucket;
+    require bucket.isEnabled == inboundEnabled[chain], "Read the inbound state of the lane";
+    require bucket.capacity == inboundCapacity[chain], "Read the inbound capacity of the lane";
+    require bucket.rate == inboundRate[chain], "Read the inbound rate of the lane";
+    return bucket;
 }
 
-
-
-/* =================================================================================
-   ================================================================================
-   Part 1: validity of the timelocks
-   =================================================================================
-   ==============================================================================*/
-
-// FUNCTION: updateBridgeLimit
-rule bridgeLimitLastUpdate__updated_only_by_updateBridgeLimit(method f) {
-    env e; calldataarg args;
-
-    uint40 bridgeLimitLastUpdate_before = getCcipTimelocks().bridgeLimitLastUpdate;
-    f(e,args);
-    uint40 bridgeLimitLastUpdate_after = getCcipTimelocks().bridgeLimitLastUpdate;
-
-    assert (bridgeLimitLastUpdate_before != bridgeLimitLastUpdate_after) =>
-        f.selector == sig:updateBridgeLimit(uint256).selector;
+function setRateLimits(uint64 chain, RateLimiter.Config outbound, RateLimiter.Config inbound) {
+    outboundEnabled[chain] = outbound.isEnabled;
+    outboundCapacity[chain] = outbound.capacity;
+    outboundRate[chain] = outbound.rate;
+    inboundEnabled[chain] = inbound.isEnabled;
+    inboundCapacity[chain] = inbound.capacity;
+    inboundRate[chain] = inbound.rate;
 }
 
-rule updateBridgeLimit_update_correctly__bridgeLimitLastUpdate() {
-    env e;  uint256 newBridgeLimit;
-    updateBridgeLimit(e,newBridgeLimit);
-    assert getCcipTimelocks().bridgeLimitLastUpdate == require_uint40(e.block.timestamp);
+definition isUpdateRateLimit(method f) returns bool =
+    f.selector == sig:updateRateLimit(uint64,IGhoCcipSteward.RateLimit,IGhoCcipSteward.RateLimit).selector;
+
+// Any entrypoint not listed here falls back to the admin role, so a new one with another role fails the rule.
+function roleFor(method f) returns bytes32 {
+    if (f.selector == sig:updateBridgeLimit(uint256).selector || isUpdateRateLimit(f)) {
+        return RISK_COUNCIL_ROLE();
+    }
+    if (isPauseManagement(f)) {
+        return PAUSE_GUARDIAN_ROLE();
+    }
+    return DEFAULT_ADMIN_ROLE();
 }
 
-rule updateBridgeLimit_timelock() {
-    env e;  uint128 newBridgeLimit;
-    uint40 before = getCcipTimelocks().bridgeLimitLastUpdate;
-    updateBridgeLimit(e,newBridgeLimit);
+/// Each steward entrypoint other than role management reverts for a sender without its role.
+rule onlyRoleHolderCalls(method f, env e, calldataarg args) filtered { f -> !f.isView && !isRoleManagement(f) } {
+    bool authorized = hasRole(roleFor(f), e.msg.sender);
 
-    assert to_mathint(e.block.timestamp) > before + MINIMUM_DELAY();
+    f@withrevert(e, args);
+
+    assert !authorized => lastReverted, "a sender without the required role called the steward";
 }
 
+/// The council cannot update a parameter while the steward is paused.
+rule pauseBlocksUpdates(method f, env e, calldataarg args)
+filtered { f -> f.selector == sig:updateBridgeLimit(uint256).selector || isUpdateRateLimit(f) } {
+    bool pausedBefore = paused();
 
+    f@withrevert(e, args);
 
-// FUNCTION: updateRateLimit
-rule rateLimitLastUpdate__updated_only_by_updateRateLimit(method f) {
-    env e; calldataarg args;
-
-    uint40 before = getCcipTimelocks().rateLimitLastUpdate;
-    f(e,args);
-    uint40 after = getCcipTimelocks().rateLimitLastUpdate;
-
-    assert (before != after) =>
-        f.selector == sig:updateRateLimit(uint64,bool,uint128,uint128,bool,uint128,uint128).selector;
+    assert pausedBefore => lastReverted, "a parameter was updated while paused";
 }
 
-rule updateRateLimit_update_correctly__rateLimitLastUpdate() {
-    env e;  calldataarg args;
-    updateRateLimit(e,args);
-    assert getCcipTimelocks().rateLimitLastUpdate == require_uint40(e.block.timestamp);
+/// A bridge limit update respects its config, never starts from zero, and is recorded.
+rule bridgeLimitUpdateRespectsLimits(env e, uint256 newBridgeLimit) {
+    IGhoCcipSteward.BridgeLimitConfig config = getBridgeLimitConfig();
+    uint40 lastUpdatedBefore = getBridgeLimitLastUpdated();
+    uint256 bridgeLimitBefore = bridgeLimit;
+
+    updateBridgeLimit(e, newBridgeLimit);
+
+    assert bridgeLimitBefore != 0, "a bridge limit of zero was updated";
+    assert newBridgeLimit != bridgeLimitBefore, "an update without a change succeeded";
+    assert respectsDelay(e, lastUpdatedBefore, config.minDelay), "the delay has not elapsed";
+    assert respectsRelativeLimits(config.bridgeLimit, bridgeLimitBefore, newBridgeLimit), "the update is outside the limits";
+    assert bridgeLimit == newBridgeLimit, "the new bridge limit was not set";
+    assert getBridgeLimitLastUpdated() == require_uint40(e.block.timestamp), "the update was not recorded";
 }
 
-rule updateRateLimit_timelock() {
-    env e;  calldataarg args;
-    uint40 before = getCcipTimelocks().rateLimitLastUpdate;
-    updateRateLimit(e,args);
+/// A rate limit update respects the delay, and each capacity and rate that changes respects its limits.
+rule rateLimitUpdateRespectsLimits(
+    env e,
+    uint64 chain,
+    IGhoCcipSteward.RateLimit newOutbound,
+    IGhoCcipSteward.RateLimit newInbound
+) {
+    IGhoCcipSteward.RateLimitConfig config = getRateLimitConfig(chain);
+    uint40 lastUpdatedBefore = getRateLimitLastUpdated(chain);
+    uint128 outboundCapacityBefore = outboundCapacity[chain];
+    uint128 outboundRateBefore = outboundRate[chain];
+    uint128 inboundCapacityBefore = inboundCapacity[chain];
+    uint128 inboundRateBefore = inboundRate[chain];
 
-    assert to_mathint(e.block.timestamp) > before + MINIMUM_DELAY();
+    updateRateLimit(e, chain, newOutbound, newInbound);
+
+    assert newOutbound.capacity != outboundCapacityBefore || newOutbound.rate != outboundRateBefore
+        || newInbound.capacity != inboundCapacityBefore || newInbound.rate != inboundRateBefore, "an update without a change succeeded";
+    assert respectsDelay(e, lastUpdatedBefore, config.minDelay), "the delay has not elapsed";
+    assert newOutbound.capacity != outboundCapacityBefore
+        => respectsAbsoluteLimits(config.capacity, outboundCapacityBefore, newOutbound.capacity), "the outbound capacity is outside the limits";
+    assert newOutbound.rate != outboundRateBefore
+        => respectsAbsoluteLimits(config.rate, outboundRateBefore, newOutbound.rate), "the outbound rate is outside the limits";
+    assert newInbound.capacity != inboundCapacityBefore
+        => respectsAbsoluteLimits(config.capacity, inboundCapacityBefore, newInbound.capacity), "the inbound capacity is outside the limits";
+    assert newInbound.rate != inboundRateBefore
+        => respectsAbsoluteLimits(config.rate, inboundRateBefore, newInbound.rate), "the inbound rate is outside the limits";
 }
 
+/// A rate limit update sets the requested values, enables both directions, and is recorded.
+rule rateLimitUpdateIsSet(
+    env e,
+    uint64 chain,
+    IGhoCcipSteward.RateLimit newOutbound,
+    IGhoCcipSteward.RateLimit newInbound
+) {
+    updateRateLimit(e, chain, newOutbound, newInbound);
 
-
-
-
-/* =================================================================================
-   ================================================================================
-   Part 2: authorized message sender
-   =================================================================================
-   ==============================================================================*/
-
-rule only_RISK_COUNCIL_can_call__updateBridgeLimit() {
-  env e;  calldataarg args;
-
-  updateBridgeLimit(e,args);
-  assert (e.msg.sender==RISK_COUNCIL());
+    assert outboundCapacity[chain] == newOutbound.capacity && outboundRate[chain] == newOutbound.rate, "the outbound limit was not set";
+    assert inboundCapacity[chain] == newInbound.capacity && inboundRate[chain] == newInbound.rate, "the inbound limit was not set";
+    assert outboundEnabled[chain] && inboundEnabled[chain], "a direction is not rate limited";
+    assert getRateLimitLastUpdated(chain) == require_uint40(e.block.timestamp), "the update was not recorded";
 }
 
-rule only_RISK_COUNCIL_can_call__updateRateLimit() {
-  env e;  calldataarg args;
+/// Only the matching council update moves a timestamp.
+rule lastUpdatedChangesOnlyByUpdate(method f, env e, calldataarg args, uint64 chain) filtered { f -> !f.isView } {
+    uint40 bridgeLimitLastUpdatedBefore = getBridgeLimitLastUpdated();
+    uint40 rateLimitLastUpdatedBefore = getRateLimitLastUpdated(chain);
 
-  updateRateLimit(e,args);
-  assert (e.msg.sender==RISK_COUNCIL());
+    f(e, args);
+
+    assert getBridgeLimitLastUpdated() != bridgeLimitLastUpdatedBefore
+        => f.selector == sig:updateBridgeLimit(uint256).selector, "another function moved the bridge limit timestamp";
+    assert getRateLimitLastUpdated(chain) != rateLimitLastUpdatedBefore
+        => isUpdateRateLimit(f), "another function moved the rate limit timestamp";
 }
 
+/// Only the matching admin setter moves a config.
+rule configChangesOnlyBySetter(method f, env e, calldataarg args, uint64 chain) filtered { f -> !f.isView } {
+    IGhoCcipSteward.BridgeLimitConfig bridgeLimitConfigBefore = getBridgeLimitConfig();
+    IGhoCcipSteward.RateLimitConfig rateLimitConfigBefore = getRateLimitConfig(chain);
 
+    f(e, args);
 
-/* =================================================================================
-   ================================================================================
-   Part 3: correctness of the main functions. 
-   We check the validity of the new parameters values.
-   =================================================================================
-   ==============================================================================*/
-
-rule updateBridgeLimit__correctness() {
-    env e;  
-
-    uint64 remoteChainSelector;
-    bool outboundEnabled;
-    uint128 outboundCapacity;
-    uint128 outboundRate;
-    bool inboundEnabled;
-    uint128 inboundCapacity;
-    uint128 inboundRate;
-
-    updateRateLimit(e, remoteChainSelector,
-                    outboundEnabled, outboundCapacity, outboundRate,
-                    inboundEnabled,  inboundCapacity, inboundRate);
-
-    assert to_mathint(outboundCapacity) <= 2*CAPACITY_OUT;
-    assert to_mathint(outboundRate) <= 2*RATE_OUT;
-
-    assert to_mathint(inboundCapacity) <= 2*CAPACITY_IN;
-    assert to_mathint(inboundRate) <= 2*RATE_IN;
+    IGhoCcipSteward.BridgeLimitConfig bridgeLimitConfigAfter = getBridgeLimitConfig();
+    IGhoCcipSteward.RateLimitConfig rateLimitConfigAfter = getRateLimitConfig(chain);
+    assert bridgeLimitConfigBefore.minDelay != bridgeLimitConfigAfter.minDelay
+        || !isSameRelativeLimits(bridgeLimitConfigBefore.bridgeLimit, bridgeLimitConfigAfter.bridgeLimit)
+        => f.selector == sig:setBridgeLimitConfig(IGhoCcipSteward.BridgeLimitConfig).selector, "another function moved the bridge limit config";
+    assert rateLimitConfigBefore.minDelay != rateLimitConfigAfter.minDelay
+        || !isSameAbsoluteLimits(rateLimitConfigBefore.capacity, rateLimitConfigAfter.capacity)
+        || !isSameAbsoluteLimits(rateLimitConfigBefore.rate, rateLimitConfigAfter.rate)
+        => f.selector == sig:setRateLimitConfig(uint64,IGhoCcipSteward.RateLimitConfig).selector, "another function moved the rate limit config";
 }
 
+/// The minimum value of the bridge limit config is never above its maximum value.
+invariant bridgeLimitConfigIsValid()
+    getBridgeLimitConfig().bridgeLimit.minValue <= getBridgeLimitConfig().bridgeLimit.maxValue;
 
+/// The minimum values of a rate limit config are never above their maximum values.
+invariant rateLimitConfigIsValid(uint64 chain)
+    getRateLimitConfig(chain).capacity.minValue <= getRateLimitConfig(chain).capacity.maxValue
+    && getRateLimitConfig(chain).rate.minValue <= getRateLimitConfig(chain).rate.maxValue;
 
-
-
-
-
-/* =================================================================================
-   Rule: sanity.
-   Status: PASS.
-   ================================================================================*/
-rule sanity(method f) {
-    env e;
-    calldataarg args;
-    f(e,args);
+/// Every function has a path that does not revert.
+rule sanity(method f, env e, calldataarg args) {
+    f(e, args);
     satisfy true;
 }

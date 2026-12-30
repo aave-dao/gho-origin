@@ -30,26 +30,53 @@ contract GhoStewardProcedure {
   }
 
   function _deployGhoBucketSteward(
-    address owner,
-    address ghoToken,
-    address riskCouncil
+    address admin,
+    address guardian,
+    address riskCouncil,
+    address ghoToken
   ) internal returns (address) {
-    return address(new GhoBucketSteward(owner, ghoToken, riskCouncil));
+    return
+      address(
+        new GhoBucketSteward({
+          admin: admin,
+          guardian: guardian,
+          riskCouncil: riskCouncil,
+          ghoToken: ghoToken
+        })
+      );
   }
 
   function _deployGhoCcipSteward(
-    address ghoToken,
-    address ghoTokenPool,
+    address admin,
+    address guardian,
     address riskCouncil,
-    bool bridgeLimitEnabled
+    address ghoTokenPool
   ) internal returns (address) {
-    return address(new GhoCcipSteward(ghoToken, ghoTokenPool, riskCouncil, bridgeLimitEnabled));
+    return
+      address(
+        new GhoCcipSteward({
+          admin: admin,
+          guardian: guardian,
+          riskCouncil: riskCouncil,
+          ghoTokenPool: ghoTokenPool
+        })
+      );
   }
 
   function _deployGhoGsmSteward(
-    address fixedFeeStrategyFactory,
-    address riskCouncil
+    address admin,
+    address guardian,
+    address riskCouncil,
+    address fixedFeeStrategyFactory
   ) internal returns (address) {
-    return address(new GhoGsmSteward(fixedFeeStrategyFactory, riskCouncil));
+    return
+      address(
+        new GhoGsmSteward({
+          admin: admin,
+          guardian: guardian,
+          riskCouncil: riskCouncil,
+          fixedFeeStrategyFactory: fixedFeeStrategyFactory
+        })
+      );
   }
 }

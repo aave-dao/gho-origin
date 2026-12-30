@@ -6,6 +6,8 @@ import {IERC20} from 'openzeppelin-contracts/contracts/token/ERC20/IERC20.sol';
 import {StkGhoMigratorHelpers} from './StkGhoMigratorHelpers.t.sol';
 
 contract StkGhoMigratorStatelessFuzz is StkGhoMigratorHelpers {
+  uint256 internal constant FORK_BLOCK = 25430761;
+
   function setUp() public {
     // Skip if RPC_MAINNET env variable is not set.
     string memory rpc = vm.envOr('RPC_MAINNET', string(''));
@@ -13,7 +15,7 @@ contract StkGhoMigratorStatelessFuzz is StkGhoMigratorHelpers {
       vm.skip(true);
       return;
     }
-    vm.createSelectFork(rpc);
+    vm.createSelectFork(rpc, FORK_BLOCK);
     migrator = StkGhoMigrator(
       _deployStkGhoMigrator({initialOwner: ownerMigrator, initialPauseGuardian: pauseGuardian})
     );

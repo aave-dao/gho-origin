@@ -5,9 +5,9 @@ import {GhoCcipSteward} from 'src/contracts/misc/GhoCcipSteward.sol';
 
 contract GhoCcipSteward_Harness is GhoCcipSteward {
   constructor(
-    address ghoToken,
-    address ghoTokenPool,
+    address admin,
+    address guardian,
     address riskCouncil,
-    bool bridgeLimitEnabled
-  ) GhoCcipSteward(ghoToken, ghoTokenPool, riskCouncil, bridgeLimitEnabled) {}
+    address ghoTokenPool
+  ) GhoCcipSteward(admin, guardian, riskCouncil, ghoTokenPool) {}
 }

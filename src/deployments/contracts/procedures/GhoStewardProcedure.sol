@@ -30,11 +30,20 @@ contract GhoStewardProcedure {
   }
 
   function _deployGhoBucketSteward(
-    address owner,
-    address ghoToken,
-    address riskCouncil
+    address admin,
+    address guardian,
+    address riskCouncil,
+    address ghoToken
   ) internal returns (address) {
-    return address(new GhoBucketSteward(owner, ghoToken, riskCouncil));
+    return
+      address(
+        new GhoBucketSteward({
+          admin: admin,
+          guardian: guardian,
+          riskCouncil: riskCouncil,
+          ghoToken: ghoToken
+        })
+      );
   }
 
   function _deployGhoCcipSteward(

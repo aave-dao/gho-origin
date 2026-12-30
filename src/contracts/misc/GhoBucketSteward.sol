@@ -1,124 +1,88 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.10;
 
-import {Ownable} from 'openzeppelin-contracts/contracts/access/Ownable.sol';
-import {EnumerableSet} from 'openzeppelin-contracts/contracts/utils/structs/EnumerableSet.sol';
 import {IGhoToken} from 'src/contracts/gho/interfaces/IGhoToken.sol';
-import {RiskCouncilControlled} from 'src/contracts/misc/RiskCouncilControlled.sol';
+import {GhoStewardBase} from 'src/contracts/misc/GhoStewardBase.sol';
 import {IGhoBucketSteward} from 'src/contracts/misc/interfaces/IGhoBucketSteward.sol';
+import {ParamLimits} from 'src/contracts/misc/libraries/ParamLimits.sol';
 
 /**
  * @title GhoBucketSteward
  * @author Aave Labs
- * @notice Helper contract for managing bucket capacities of controlled facilitators
- * @dev Only the Risk Council is able to action contract's functions, based on specific conditions that have been agreed upon with the community.
+ * @notice Helper contract for managing bucket capacities of facilitators
+ * @dev Only the Risk Council is able to update the capacities, within the limits set by the admin for each facilitator.
  * @dev Requires role GHO_TOKEN_BUCKET_MANAGER_ROLE on GhoToken
  */
-contract GhoBucketSteward is Ownable, RiskCouncilControlled, IGhoBucketSteward {
-  using EnumerableSet for EnumerableSet.AddressSet;
-
-  /// @inheritdoc IGhoBucketSteward
-  uint256 public constant MINIMUM_DELAY = 1 days;
+contract GhoBucketSteward is GhoStewardBase, IGhoBucketSteward {
+  using ParamLimits for ParamLimits.RelativeLimits;
 
   /// @inheritdoc IGhoBucketSteward
   address public immutable GHO_TOKEN;
 
-  mapping(address => uint40) internal _facilitatorsBucketCapacityTimelocks;
-
-  mapping(address => bool) internal _controlledFacilitatorsByAddress;
-  EnumerableSet.AddressSet internal _controlledFacilitators;
-
-  /**
-   * @dev Only methods that are not timelocked can be called if marked by this modifier.
-   */
-  modifier notTimelocked(uint40 timelock) {
-    require(block.timestamp - timelock > MINIMUM_DELAY, 'DEBOUNCE_NOT_RESPECTED');
-    _;
-  }
+  mapping(address facilitator => FacilitatorBucketCapacityState)
+    internal _facilitatorBucketCapacityStates;
 
   /**
    * @dev Constructor
-   * @param owner The address of the contract's owner
-   * @param ghoToken The address of the GhoToken
+   * @param admin The address of the admin, which sets the limits of each facilitator
+   * @param guardian The address of the guardian, which can pause and unpause the updates
    * @param riskCouncil The address of the risk council
+   * @param ghoToken The address of the GhoToken
    */
   constructor(
-    address owner,
-    address ghoToken,
-    address riskCouncil
-  ) RiskCouncilControlled(riskCouncil) Ownable(owner) {
-    require(ghoToken != address(0), 'INVALID_GHO_TOKEN');
+    address admin,
+    address guardian,
+    address riskCouncil,
+    address ghoToken
+  ) GhoStewardBase(admin, guardian, riskCouncil) {
+    require(ghoToken != address(0), ZeroAddress());
 
     GHO_TOKEN = ghoToken;
+  }
+
+  /// @inheritdoc IGhoBucketSteward
+  function setFacilitatorBucketCapacityConfig(
+    address facilitator,
+    FacilitatorBucketCapacityConfig calldata config
+  ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    config.bucketCapacity.validateLimits();
+
+    _facilitatorBucketCapacityStates[facilitator].config = config;
+
+    emit FacilitatorBucketCapacityConfigUpdated(facilitator, config);
   }
 
   /// @inheritdoc IGhoBucketSteward
   function updateFacilitatorBucketCapacity(
     address facilitator,
     uint128 newBucketCapacity
-  ) external onlyRiskCouncil notTimelocked(_facilitatorsBucketCapacityTimelocks[facilitator]) {
-    require(_controlledFacilitatorsByAddress[facilitator], 'FACILITATOR_NOT_CONTROLLED');
+  ) external onlyRoleWhenNotPaused(RISK_COUNCIL_ROLE) {
     (uint256 currentBucketCapacity, ) = IGhoToken(GHO_TOKEN).getFacilitatorBucket(facilitator);
-    require(newBucketCapacity != currentBucketCapacity, 'NO_CHANGE_IN_BUCKET_CAPACITY');
-    require(
-      _isIncreaseLowerThanMax(currentBucketCapacity, newBucketCapacity, currentBucketCapacity),
-      'INVALID_BUCKET_CAPACITY_UPDATE'
-    );
+    require(currentBucketCapacity != 0, UpdateFromZeroNotAllowed());
+    require(newBucketCapacity != currentBucketCapacity, NoChange());
 
-    _facilitatorsBucketCapacityTimelocks[facilitator] = uint40(block.timestamp);
+    FacilitatorBucketCapacityState storage state = _facilitatorBucketCapacityStates[facilitator];
+    ParamLimits.validateDelay({lastUpdated: state.lastUpdated, minDelay: state.config.minDelay});
+    state.config.bucketCapacity.validateUpdate({
+      currentValue: currentBucketCapacity,
+      newValue: newBucketCapacity
+    });
+    state.lastUpdated = uint40(block.timestamp);
 
     IGhoToken(GHO_TOKEN).setFacilitatorBucketCapacity(facilitator, newBucketCapacity);
   }
 
   /// @inheritdoc IGhoBucketSteward
-  function setControlledFacilitator(
-    address[] memory facilitatorList,
-    bool approve
-  ) external onlyOwner {
-    for (uint256 i = 0; i < facilitatorList.length; i++) {
-      _controlledFacilitatorsByAddress[facilitatorList[i]] = approve;
-      if (approve) {
-        _controlledFacilitators.add(facilitatorList[i]);
-      } else {
-        _controlledFacilitators.remove(facilitatorList[i]);
-      }
-    }
+  function getFacilitatorBucketCapacityConfig(
+    address facilitator
+  ) external view returns (FacilitatorBucketCapacityConfig memory) {
+    return _facilitatorBucketCapacityStates[facilitator].config;
   }
 
   /// @inheritdoc IGhoBucketSteward
-  function getControlledFacilitators() external view returns (address[] memory) {
-    return _controlledFacilitators.values();
-  }
-
-  /// @inheritdoc IGhoBucketSteward
-  function isControlledFacilitator(address facilitator) external view returns (bool) {
-    return _controlledFacilitatorsByAddress[facilitator];
-  }
-
-  /// @inheritdoc IGhoBucketSteward
-  function getFacilitatorBucketCapacityTimelock(
+  function getFacilitatorBucketCapacityLastUpdated(
     address facilitator
   ) external view returns (uint40) {
-    return _facilitatorsBucketCapacityTimelocks[facilitator];
-  }
-
-  /// @inheritdoc IGhoBucketSteward
-  function RISK_COUNCIL() public view override returns (address) {
-    return _riskCouncil;
-  }
-
-  /**
-   * @dev Ensures that the change is positive and the difference is lower than max.
-   * @param from current value
-   * @param to new value
-   * @param max maximum difference between from and to
-   * @return bool true if difference between values is positive and lower than max, false otherwise
-   */
-  function _isIncreaseLowerThanMax(
-    uint256 from,
-    uint256 to,
-    uint256 max
-  ) internal pure returns (bool) {
-    return to >= from && to - from <= max;
+    return _facilitatorBucketCapacityStates[facilitator].lastUpdated;
   }
 }
